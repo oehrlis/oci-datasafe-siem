@@ -13,6 +13,11 @@ All notable changes to this project are documented here. The format follows
 
 - `.claude/settings.json` denies the renamed earlier code base (`oci-datasafe-siem-legacy`) instead of the
   repository's own name, and uses home-relative paths.
+- The alert function (`terraform/modules/alerts`) gets its image through `source_details`
+  (`source_type = "CONTAINER_IMAGE"`) instead of the `image` attribute deprecated in OCI provider 10. No deployment
+  is affected: the module had not been rolled out anywhere yet.
+- CI actions on the Node 24 runtime: `actions/checkout@v7`, `actions/setup-python@v7`,
+  `hashicorp/setup-terraform@v4`, `gitleaks/gitleaks-action@v3` (removes the Node 20 deprecation annotations).
 
 ### Fixed
 
