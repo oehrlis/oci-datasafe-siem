@@ -10,6 +10,36 @@ closes that gap for Splunk:
   arrive as OCI Events and reach the HEC through Streaming, a Service Connector and a small function. A second
   module routes them by severity to ONS topics for people.
 
+```mermaid
+flowchart LR
+    subgraph DB["Oracle databases"]
+        T1[("Targets<br/>ADB, DB system,<br/>ExaCC, on-premises")]
+    end
+    subgraph OCI["OCI tenancy"]
+        DS["Oracle Data Safe<br/>audit trails, alerts"]
+        subgraph FWD["Audit records (pull)"]
+            F["Forwarder<br/>Container Instance<br/>src/dsiem_forwarder"]
+            ST[("State bucket<br/>position per partition")]
+        end
+        subgraph ALR["Alerts and events (push)"]
+            EV["Events rules"] --> SR["Stream"] --> SC["Service Connector"] --> FN["Function<br/>alert-forwarder"]
+            EV --> ONS["ONS topics<br/>by severity"]
+        end
+        MON["Metrics, alarms,<br/>logs"]
+    end
+    SPL["Splunk HEC<br/>oci:datasafe:*"]
+    OPS(["Operators"])
+
+    T1 -- "unified audit" --> DS
+    DS -- "ListAuditEvents<br/>bounded windows" --> F
+    F <--> ST
+    F -- "audit, heartbeat,<br/>notices" --> SPL
+    DS -- "OCI Events" --> EV
+    FN -- "alert, event" --> SPL
+    F --> MON --> OPS
+    ONS --> OPS
+```
+
 Status: **0.2.0, first public version.** Tested against in-memory fakes and the HEC test sink, and in a lab tenancy
 against the previous implementation (see below). Not yet run for weeks in production in this form.
 

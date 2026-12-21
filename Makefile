@@ -160,7 +160,7 @@ check-version: ## VERSION, package version and CHANGELOG agree
 test: test-python test-terraform ## Run all tests
 
 test-python: ## pytest: forwarder, sink, tools, static infrastructure checks
-	@[ -x "$(PYTHON)" ] || { echo "ERROR: $(PYTHON) missing, run make venv" >&2; exit 1; }
+	@command -v "$(PYTHON)" >/dev/null 2>&1 || { echo "ERROR: $(PYTHON) missing, run make venv" >&2; exit 1; }
 	$(Q)$(PYTHON) -m pytest -p no:cacheprovider
 
 test-terraform: ## terraform test with a mocked provider

@@ -5,6 +5,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Overview diagram in `README.md` (audit pull path, event push path, Splunk, operators).
+
+### Changed
+
+- `.claude/settings.json` denies the renamed earlier code base (`oci-datasafe-siem-legacy`) instead of the
+  repository's own name, and uses home-relative paths.
+
+### Fixed
+
+- `make test-python` accepts an interpreter name on the `PATH` (`PYTHON=python` in CI), not only a file path.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added

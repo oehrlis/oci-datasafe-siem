@@ -17,6 +17,8 @@ non-public code with the same purpose.
 4. **The implementer never had the earlier code.** This repository was created fresh, without the earlier history.
    Its project settings (`.claude/settings.json`) deny reading, editing and shell commands that name the location
    of the earlier code. The run log of the implementing session is checked for that location after the build.
+   After publication the earlier code base was renamed (suffix `-legacy`), and the rules now name that location;
+   the version in force during the build is in the history of the private build repository.
 5. **Gaps were filled by assumption, not by lookup.** Where the specification was silent, the implementing session
    decided and recorded the decision as a "Build assumption" in [spec/decisions.md](spec/decisions.md).
 6. **Tests against the specification.** Every acceptance criterion has a test named after its number
