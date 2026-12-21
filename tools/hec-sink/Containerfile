@@ -1,0 +1,31 @@
+# ------------------------------------------------------------------------------
+# OraDBA - Oracle Database Infrastructure and Security, 5630 Muri, Switzerland
+# ------------------------------------------------------------------------------
+# Name.......: Containerfile
+# Author.....: Stefan Oehrli (oes) stefan.oehrli@oradba.ch
+# Editor.....: Stefan Oehrli
+# Date.......: 2026-12-18
+# Version....: v0.1.0
+# Purpose....: Image of the HEC test sink for lab equivalence runs
+# Notes......: Standard library only. Configure with HECSINK_* variables, at
+#              least HECSINK_TOKEN. Output goes to /data/events.jsonl.
+# License....: Apache License Version 2.0, January 2004 as shown
+#              at http://www.apache.org/licenses/
+# ------------------------------------------------------------------------------
+ARG PYTHON_IMAGE=docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM ${PYTHON_IMAGE}
+ARG VERSION=0.1.0
+LABEL org.opencontainers.image.source="https://github.com/oehrlis/oci-datasafe-siem" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.title="dsiem-hec-sink"
+RUN groupadd --system --gid 10001 sink \
+    && useradd --system --uid 10001 --gid sink --no-create-home --shell /usr/sbin/nologin sink \
+    && mkdir -p /data && chown sink:sink /data
+COPY --chown=root:root hecsink.py /opt/hecsink/hecsink.py
+ENV PYTHONUNBUFFERED=1 \
+    HECSINK_LISTEN=0.0.0.0:8088 \
+    HECSINK_OUT=/data/events.jsonl
+USER 10001:10001
+EXPOSE 8088
+ENTRYPOINT ["python", "/opt/hecsink/hecsink.py"]

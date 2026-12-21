@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oci-datasafe-siem"
+version = "0.2.0"
+description = "Forward Oracle Data Safe audit records to a Splunk HTTP Event Collector"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+authors = [{ name = "Stefan Oehrli" }]
+dependencies = ["oci>=2.130", "requests>=2.32"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+dsiem-forwarder = "dsiem_forwarder.__main__:main"
+hec-smoke = "dsiem_tools.hec_smoke:main"
+state-show = "dsiem_tools.state_show:main"
+state-set = "dsiem_tools.state_set:main"
+rejected-list = "dsiem_tools.rejected_list:main"
+recount = "dsiem_tools.recount:main"
+sink-compare = "dsiem_tools.sink_compare:main"
+trail-report = "dsiem_tools.trail_report:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "tools/hec-sink/tests"]
+pythonpath = ["src", "tools/hec-sink", "tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = [".venv", "terraform", "tools/spec-gate.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "BLE", "A", "SIM", "RUF"]
+# N818: exception names describe the condition (StateConflict, ShutdownRequested), not "Error".
+ignore = ["RUF001", "RUF002", "RUF003", "N818"]

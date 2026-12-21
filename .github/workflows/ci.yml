@@ -1,0 +1,61 @@
+# ------------------------------------------------------------------------------
+# OraDBA - Oracle Database Infrastructure and Security, 5630 Muri, Switzerland
+# ------------------------------------------------------------------------------
+# Name.......: ci.yml
+# Author.....: Stefan Oehrli (oes) stefan.oehrli@oradba.ch
+# Editor.....: Stefan Oehrli
+# Date.......: 2026.12.18
+# Version....: 0.1.0
+# Purpose....: Lint, test, build and secret scan on every push and pull request
+# Notes......: Tool versions pinned to the versions used locally
+# Reference..: Makefile
+# License....: Apache License Version 2.0, January 2004 as shown
+#              at http://www.apache.org/licenses/
+# ------------------------------------------------------------------------------
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+      - name: Install tools
+        run: |
+          python -m pip install -r requirements.txt -c constraints.txt pytest ruff==0.17.8
+          sudo apt-get update && sudo apt-get install -y shellcheck
+          curl -sSfL -o /usr/local/bin/shfmt https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64
+          curl -sSfL -o /usr/local/bin/hadolint https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-Linux-x86_64
+          chmod +x /usr/local/bin/shfmt /usr/local/bin/hadolint
+          npm install -g markdownlint-cli@0.50.1
+      - name: Lint
+        run: make lint PYTHON=python RUFF=ruff
+      - name: Test
+        run: make test PYTHON=python
+      - name: Build images
+        run: make build
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml

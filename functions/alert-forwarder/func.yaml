@@ -1,0 +1,11 @@
+---
+# Role only - no region, no environment. The deployable image name is composed
+# at build time (bin/image-build) so one source tree serves several stacks.
+schema_version: 20180708
+name: dsiem-alert-forwarder
+version: 0.2.0
+runtime: python3.11
+build_image: fnproject/python:3.11-dev
+run_image: fnproject/python:3.11
+entrypoint: /python/bin/fdk /function/func.py handler
+memory: 256

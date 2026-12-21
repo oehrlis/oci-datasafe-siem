@@ -1,0 +1,47 @@
+# ------------------------------------------------------------------------------
+# Full pinned dependency closure for a reproducible function image.
+# Read from the shipped image with `pip freeze`, not composed by hand.
+# requirements.txt names the direct dependencies; this file nails every
+# transitive one. Refresh by rebuilding and pasting a fresh freeze - a partial
+# refresh pins an untested combination.
+#
+# Note: fdk pulls in test tooling (pytest, Cython, Pygments). It is pinned here
+# because it IS in the image - that is a finding for the image scan, not
+# something to hide by leaving the version floating.
+# ------------------------------------------------------------------------------
+
+Cython==3.3.0
+PyJWT==2.13.0
+Pygments==2.21.0
+aiohappyeyeballs==2.7.1
+aiohttp==3.14.3
+aiosignal==1.4.0
+attrs==26.1.0
+certifi==2026.7.22
+cffi==2.1.1
+circuitbreaker==2.1.3
+crc32c==2.8
+cryptography==50.0.1
+fdk==0.1.122
+frozenlist==1.8.0
+httptools==0.8.0
+idna==3.19
+iniconfig==2.3.0
+iso8601==0.1.12
+multidict==6.7.1
+oci==2.185.1
+packaging==26.3
+pbr==7.0.3
+pluggy==1.6.0
+propcache==0.5.2
+pyOpenSSL==26.4.0
+pycparser==3.0
+pytest-asyncio==1.4.0
+pytest==9.1.1
+python-dateutil==2.9.0.post0
+pytz==2026.3.post1
+six==1.17.0
+typing_extensions==4.16.0
+urllib3==2.7.0
+charset-normalizer==3.5.1
+requests==2.34.2

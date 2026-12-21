@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(//Users/stefan.oehrli/Repos/own/oehrlis/oci-datasafe-siem/**)",
+      "Read(~/Repos/own/oehrlis/oci-datasafe-siem/**)",
+      "Read(../oci-datasafe-siem/**)",
+      "Read(//Users/stefan.oehrli/Repos/own/oehrlis/oci-datasafe-siem-legacy/**)",
+      "Edit(//Users/stefan.oehrli/Repos/own/oehrlis/oci-datasafe-siem/**)",
+      "Edit(~/Repos/own/oehrlis/oci-datasafe-siem/**)",
+      "Edit(../oci-datasafe-siem/**)",
+      "Bash(*oci-datasafe-siem/*)",
+      "Bash(*oci-datasafe-siem)",
+      "Bash(*oci-datasafe-siem *)",
+      "Bash(*oci-datasafe-siem;*)",
+      "Bash(*oci-datasafe-siem\"*)",
+      "Bash(*oci-datasafe-siem'*)",
+      "Bash(*oci-datasafe-siem-legacy*)",
+      "Bash(*oehrlis/oci-datasafe-siem.git*)"
+    ]
+  }
+}

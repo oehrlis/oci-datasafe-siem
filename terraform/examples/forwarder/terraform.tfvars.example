@@ -1,0 +1,19 @@
+# Copy to terraform.tfvars (git-ignored) and fill in. No secret values here:
+# the HEC URL and token live in OCI Vault, only their OCIDs are referenced.
+tenancy_ocid               = "<tenancy-ocid>"
+region                     = "eu-zurich-1"
+region_code                = "zrh"
+environment_code           = "lab"
+forwarder_compartment_ocid = "<compartment-ocid>"
+source_compartment_ocid    = "<compartment-ocid>"
+subnet_ocid                = "<subnet-ocid>"
+availability_domain        = "<availability-domain-name>"
+hec_egress_cidr            = "192.0.2.10/32"
+hec_url_secret_ocid        = "<secret-ocid>"
+hec_token_secret_ocid      = "<secret-ocid>"
+image_url                  = "zrh.ocir.io/<namespace>/dsiem-forwarder@sha256:<digest>"
+alarm_emails               = ["ops@example.com"]
+
+forwarders = {
+  fwd = { environment_label = "lab" }
+}

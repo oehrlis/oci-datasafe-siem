@@ -1,0 +1,7 @@
+# Direct dependencies only. The transitive closure is pinned in constraints.txt,
+# read from the built image with pip freeze - refresh both together.
+-c constraints.txt
+
+fdk==0.1.122
+oci==2.185.1
+requests==2.34.2

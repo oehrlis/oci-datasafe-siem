@@ -1,0 +1,10 @@
+# gitleaks configuration: default rules plus a rule for real OCI resource
+# identifiers. Placeholders in docs and tests use "example" or <...>.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "oci-ocid"
+description = "OCI resource identifier"
+regex = '''ocid1\.[a-z0-9]+\.oc[0-9]\.[a-z0-9-]*\.[a-z0-9]{60}'''
+tags = ["oci"]

@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# ------------------------------------------------------------------------------
+# OraDBA - Oracle Database Infrastructure and Security, 5630 Muri, Switzerland
+# ------------------------------------------------------------------------------
+# Name.......: image-build
+# Author.....: Stefan Oehrli (oes) stefan.oehrli@oradba.ch
+# Editor.....: Stefan Oehrli
+# Date.......: 2026-12-18
+# Version....: v0.1.0
+# Purpose....: Build and push the forwarder image (and the HEC sink image) for
+#              linux/amd64 and linux/arm64 and print the digest to use in
+#              Terraform.
+# Notes......: Needs docker buildx and a registry login (docker login). With
+#              --dry-run the commands are printed, nothing is built or pushed.
+# Reference..: docs/operations.md
+# License....: Apache License Version 2.0, January 2004 as shown
+#              at http://www.apache.org/licenses/
+# ------------------------------------------------------------------------------
+set -euo pipefail
+
+# - Default Values -------------------------------------------------------------
+SCRIPT_NAME="$(basename "${BASH_SOURCE[0]}")"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REGISTRY=""
+REPOSITORY="dsiem-forwarder"
+SINK_REPOSITORY="dsiem-hec-sink"
+TAG="$(cat "${REPO_ROOT}/VERSION" 2>/dev/null || echo "0.0.0")"
+PLATFORMS="linux/amd64,linux/arm64"
+WITH_SINK="false"
+DRY_RUN="false"
+# - EOF Default Values ---------------------------------------------------------
+
+# ------------------------------------------------------------------------------
+# Function...: usage
+# Purpose....: Print usage and exit with the given code
+# Parameters.: $1 - exit code
+# ------------------------------------------------------------------------------
+usage() {
+    cat <<EOF
+Usage: ${SCRIPT_NAME} --registry <host/namespace> [--repository <name>] [--tag <tag>] [--sink] [--dry-run]
+
+  --registry <r>     Registry and namespace, e.g. zrh.ocir.io/<namespace>
+  --repository <n>   Forwarder repository (default: ${REPOSITORY})
+  --tag <t>          Image tag (default: content of VERSION)
+  --platforms <p>    Platforms (default: ${PLATFORMS})
+  --sink             Also build and push the HEC sink image (${SINK_REPOSITORY})
+  --dry-run          Print the commands only
+  -h, --help         Show this help
+EOF
+    exit "${1:-0}"
+}
+
+# ------------------------------------------------------------------------------
+# Function...: die
+# Purpose....: Print an error and exit
+# Parameters.: $1 - exit code, $2 - message
+# ------------------------------------------------------------------------------
+die() {
+    echo "ERROR: $2" >&2
+    exit "$1"
+}
+
+# ------------------------------------------------------------------------------
+# Function...: build_push
+# Purpose....: Build one multi-arch image, push it and print its digest
+# Parameters.: $1 - repository, $2 - containerfile, $3 - context directory
+# ------------------------------------------------------------------------------
+build_push() {
+    local repo="$1" file="$2" context="$3" ref digest
+    ref="${REGISTRY}/${repo}:${TAG}"
+    if [[ "${DRY_RUN}" == "true" ]]; then
+        echo "DRY RUN: docker buildx build --platform ${PLATFORMS} -f ${file} -t ${ref} --push ${context}"
+        return 0
+    fi
+    docker buildx build --platform "${PLATFORMS}" -f "${file}" -t "${ref}" \
+        --label "org.opencontainers.image.version=${TAG}" --push "${context}" || die 3 "build of ${ref} failed"
+    digest="$(docker buildx imagetools inspect "${ref}" --format '{{json .Manifest.Digest}}' | tr -d '"')" ||
+        die 3 "cannot read the digest of ${ref}"
+    [[ -n "${digest}" ]] || die 3 "empty digest for ${ref}"
+    echo "OK: ${ref}"
+    echo "image reference for Terraform: ${REGISTRY}/${repo}@${digest}"
+}
+
+# ------------------------------------------------------------------------------
+# Function...: main
+# Purpose....: Parse options and build the images
+# Parameters.: all script arguments
+# ------------------------------------------------------------------------------
+main() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --registry)
+                [[ $# -ge 2 ]] || die 2 "--registry needs a value"
+                REGISTRY="$2"; shift 2
+                ;;
+            --repository)
+                [[ $# -ge 2 ]] || die 2 "--repository needs a value"
+                REPOSITORY="$2"; shift 2
+                ;;
+            --tag)
+                [[ $# -ge 2 ]] || die 2 "--tag needs a value"
+                TAG="$2"; shift 2
+                ;;
+            --platforms)
+                [[ $# -ge 2 ]] || die 2 "--platforms needs a value"
+                PLATFORMS="$2"; shift 2
+                ;;
+            --sink)
+                WITH_SINK="true"; shift
+                ;;
+            --dry-run)
+                DRY_RUN="true"; shift
+                ;;
+            -h | --help) usage 0 ;;
+            *)
+                echo "ERROR: unknown option: $1" >&2
+                usage 2
+                ;;
+        esac
+    done
+    [[ -n "${REGISTRY}" ]] || {
+        echo "ERROR: --registry is required" >&2
+        usage 2
+    }
+    if [[ "${DRY_RUN}" != "true" ]]; then
+        command -v docker >/dev/null 2>&1 || die 3 "docker not found in PATH"
+        docker buildx version >/dev/null 2>&1 || die 3 "docker buildx not available"
+    fi
+    build_push "${REPOSITORY}" "${REPO_ROOT}/Containerfile" "${REPO_ROOT}"
+    if [[ "${WITH_SINK}" == "true" ]]; then
+        build_push "${SINK_REPOSITORY}" "${REPO_ROOT}/tools/hec-sink/Containerfile" "${REPO_ROOT}/tools/hec-sink"
+    else
+        echo "INFO: sink image skipped (use --sink to build it)"
+    fi
+}
+
+main "$@"
+# --- EOF ----------------------------------------------------------------------

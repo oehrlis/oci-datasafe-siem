@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+
+# Local and private
+.env
+.env.*
+*.pem
+*.key
+.claude/settings.local.json
+.claude/aitk.toml
+CLAUDE.local.md
+tasks
+prompts/
+.mcp.json
+
+# Test sink output
+tools/hec-sink/out/
+*.jsonl
+
+# OS
+.DS_Store

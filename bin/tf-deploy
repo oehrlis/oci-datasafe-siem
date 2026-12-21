@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# ------------------------------------------------------------------------------
+# OraDBA - Oracle Database Infrastructure and Security, 5630 Muri, Switzerland
+# ------------------------------------------------------------------------------
+# Name.......: tf-deploy
+# Author.....: Stefan Oehrli (oes) stefan.oehrli@oradba.ch
+# Editor.....: Stefan Oehrli
+# Date.......: 2026-12-18
+# Version....: v0.1.0
+# Purpose....: Wrapper for terraform init/plan/apply of the forwarder stack with
+#              a plan file, a resource count summary and an explicit
+#              confirmation before apply.
+# Notes......: --dry-run stops after the plan. Exit codes: 0 ok, 2 usage,
+#              3 runtime error.
+# Reference..: docs/operations.md
+# License....: Apache License Version 2.0, January 2004 as shown
+#              at http://www.apache.org/licenses/
+# ------------------------------------------------------------------------------
+set -euo pipefail
+
+# - Default Values -------------------------------------------------------------
+SCRIPT_NAME="$(basename "${BASH_SOURCE[0]}")"
+STACK_DIR=""
+VAR_FILE=""
+DRY_RUN="false"
+AUTO_APPROVE="false"
+DESTROY="false"
+# - EOF Default Values ---------------------------------------------------------
+
+# ------------------------------------------------------------------------------
+# Function...: usage
+# Purpose....: Print usage and exit with the given code
+# Parameters.: $1 - exit code
+# ------------------------------------------------------------------------------
+usage() {
+    cat <<EOF
+Usage: ${SCRIPT_NAME} --stack <dir> [--var-file <file>] [--dry-run] [--yes] [--destroy]
+
+  --stack <dir>      Terraform root directory (e.g. terraform/examples/forwarder)
+  --var-file <file>  Variable file passed to plan
+  --dry-run          Init and plan only, never apply
+  --yes              Apply without the interactive confirmation
+  --destroy          Plan a destroy instead of a create/update
+  -h, --help         Show this help
+EOF
+    exit "${1:-0}"
+}
+
+# ------------------------------------------------------------------------------
+# Function...: die
+# Purpose....: Print an error and exit
+# Parameters.: $1 - exit code, $2 - message
+# ------------------------------------------------------------------------------
+die() {
+    echo "ERROR: $2" >&2
+    exit "$1"
+}
+
+# ------------------------------------------------------------------------------
+# Function...: parse_args
+# Purpose....: Parse command line options
+# Parameters.: all script arguments
+# ------------------------------------------------------------------------------
+parse_args() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --stack)
+                [[ $# -ge 2 ]] || die 2 "--stack needs a value"
+                STACK_DIR="$2"; shift 2
+                ;;
+            --var-file)
+                [[ $# -ge 2 ]] || die 2 "--var-file needs a value"
+                VAR_FILE="$2"; shift 2
+                ;;
+            --dry-run)
+                DRY_RUN="true"; shift
+                ;;
+            --yes)
+                AUTO_APPROVE="true"; shift
+                ;;
+            --destroy)
+                DESTROY="true"; shift
+                ;;
+            -h | --help) usage 0 ;;
+            *)
+                echo "ERROR: unknown option: $1" >&2
+                usage 2
+                ;;
+        esac
+    done
+    [[ -n "${STACK_DIR}" ]] || {
+        echo "ERROR: --stack is required" >&2
+        usage 2
+    }
+    [[ -d "${STACK_DIR}" ]] || die 2 "stack directory not found: ${STACK_DIR}"
+    if [[ -n "${VAR_FILE}" && ! -f "${VAR_FILE}" ]]; then
+        die 2 "var file not found: ${VAR_FILE}"
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# Function...: main
+# Purpose....: init, plan, summary, confirmation, apply
+# Parameters.: all script arguments
+# ------------------------------------------------------------------------------
+main() {
+    parse_args "$@"
+    command -v terraform >/dev/null 2>&1 || die 3 "terraform not found in PATH"
+
+    local plan_file plan_args=() summary answer
+    plan_file="$(mktemp -t dsiem-plan.XXXXXX)"
+    trap 'rm -f "${plan_file}"' EXIT
+    [[ -n "${VAR_FILE}" ]] && plan_args+=("-var-file=$(cd "$(dirname "${VAR_FILE}")" && pwd)/$(basename "${VAR_FILE}")")
+    [[ "${DESTROY}" == "true" ]] && plan_args+=("-destroy")
+
+    terraform -chdir="${STACK_DIR}" init -input=false || die 3 "terraform init failed"
+    terraform -chdir="${STACK_DIR}" plan -input=false -out="${plan_file}" "${plan_args[@]}" ||
+        die 3 "terraform plan failed"
+
+    summary="$(terraform -chdir="${STACK_DIR}" show -json "${plan_file}" |
+        python3 -c 'import json,sys,collections
+p=json.load(sys.stdin); c=collections.Counter()
+for r in p.get("resource_changes",[]):
+    a=r["change"]["actions"]; c["+".join(a)]+=1
+print(", ".join(f"{k}: {v}" for k,v in sorted(c.items())) or "no changes")')" ||
+        die 3 "cannot summarise the plan"
+    echo "INFO: plan summary: ${summary}"
+
+    if [[ "${DRY_RUN}" == "true" ]]; then
+        echo "DRY RUN: plan written and discarded, nothing applied"
+        return 0
+    fi
+    if [[ "${AUTO_APPROVE}" != "true" ]]; then
+        read -r -p "Apply this plan to ${STACK_DIR}? Type 'apply' to continue: " answer
+        [[ "${answer}" == "apply" ]] || {
+            echo "INFO: not applied"; return 0
+        }
+    fi
+    terraform -chdir="${STACK_DIR}" apply -input=false "${plan_file}" || die 3 "terraform apply failed"
+    echo "OK: applied"
+}
+
+main "$@"
+# --- EOF ----------------------------------------------------------------------

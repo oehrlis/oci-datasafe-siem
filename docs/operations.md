@@ -1,0 +1,75 @@
+# Operations
+
+## Deploy
+
+```bash
+bin/image-build --registry zrh.ocir.io/<namespace> --sink
+bin/tf-deploy --stack terraform/examples/forwarder --var-file terraform/examples/forwarder/terraform.tfvars --dry-run
+bin/tf-deploy --stack terraform/examples/forwarder --var-file terraform/examples/forwarder/terraform.tfvars
+```
+
+Read the plan for `must be replaced` lines before applying; a new image digest replaces the container instance,
+which is expected (the state lives in the bucket).
+
+## Check that it runs
+
+```bash
+state-show --bucket bkt-zrh-lab-dsiem-state-01 --prefix dsiem/fwd/
+hec-smoke --url-secret <secret-ocid> --token-secret <secret-ocid>
+```
+
+In Splunk: `sourcetype=oci:datasafe:forwarder` shows a heartbeat every five minutes with `lag_sec`, totals and
+task errors.
+
+## Alarms and what to do
+
+| Alarm | Meaning | Action |
+| --- | --- | --- |
+| `alive` | No heartbeat metric for 15 minutes | Container instance state and log; exit code 2, 3 or 4 needs a fix, not a restart |
+| `lag` | Position falls behind the horizon | See "Tuning" in [configuration.md](configuration.md) |
+| `errors` | Task errors (dimension `task`) | Forwarder log; `pass` errors repeat the window automatically |
+| `late` | Recount found late records | Raise the settle delay; rewind the affected range with `state-set` |
+| `rejected` | HEC rejected records | `rejected-list`; fix the cause, then `rejected-list --resend` |
+| `trails` | Audit trails stopped or never started | `trail-report --compartment <compartment-ocid>` |
+
+## Rewind or skip
+
+Stop the container instance first; `state-set` refuses while the state was written less than 15 minutes ago.
+
+```bash
+state-set --bucket <bucket> --prefix dsiem/fwd/ --position=-6h --dry-run
+state-set --bucket <bucket> --prefix dsiem/fwd/ --position=-6h
+```
+
+If the forwarder still runs, its next write fails with 412 and it stops with exit code 4 - it never overwrites the
+new position.
+
+## Completeness check
+
+```bash
+recount --compartment <compartment-ocid> --from=-24h --to=-1h --bucket <bucket> --prefix dsiem/fwd/
+recount --compartment <compartment-ocid> --from 2026-12-01T00:00:00Z --to 2026-12-02T00:00:00Z --jsonl events.jsonl
+```
+
+Exit code 1 means records are missing; the JSONL mode prints their ids.
+
+## Lab equivalence run
+
+Two forwarders read the same targets and send to one HEC sink each (`dsiem-hec-sink` image, `HECSINK_TOKEN`,
+output `/data/events.jsonl`). After the run:
+
+```bash
+sink-compare old.jsonl new.jsonl --out-md report.md --out-json report.json
+```
+
+Exit code 0: identical sets of record ids. The report lists ids only on one side, duplicates per side, per-target
+counts and field differences.
+
+## Exit codes of the tools
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | Check failed (finding) |
+| 2 | Usage or configuration error |
+| 3 | Runtime error |

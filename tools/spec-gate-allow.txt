@@ -1,0 +1,51 @@
+# Public names that may appear in the specification although the reference code also uses them.
+# Format: name | source. Sources are public documentation or general technical vocabulary;
+# URLs are listed in docs/spec/sources.md.
+#
+# OCI API and Python SDK (docs/spec/sources.md, OCI API reference and Data Safe client)
+oci | OCI Python SDK package name, https://docs.oracle.com/en-us/iaas/tools/python/latest/
+data_safe | OCI Python SDK module oci.data_safe, DataSafeClient reference
+DataSafeClient | OCI Python SDK class, DataSafeClient reference
+scim_query | DataSafeClient.list_audit_events keyword argument
+compartment_id_in_subtree | DataSafeClient list_* keyword argument
+access_level | DataSafeClient list_* keyword argument
+sort_by | DataSafeClient list_* keyword argument
+sort_order | DataSafeClient list_* keyword argument
+opc-next-page | OCI API pagination response header, OCI API reference
+etag | HTTP entity tag (RFC 9110), Object Storage GetObject/PutObject
+namespace | Object Storage namespace and Monitoring metric namespace, OCI API reference
+subnet | OCI networking resource, OCI API reference
+ocpus | Container Instances shape config field, Terraform provider oracle/oci
+ONS_OPTIMIZED | Monitoring alarm message format, OCI API reference (Alarm.messageFormat)
+eu-zurich-1 | OCI region identifier, OCI documentation
+eu-frankfurt-1 | OCI region identifier, OCI documentation
+us-ashburn-1 | OCI region identifier, OCI documentation
+datasafe | product name Oracle Data Safe as used in OCI CLI and repository name; Splunk sourcetype prefix
+#
+# Splunk HEC (docs/spec/sources.md, Splunk HEC documentation)
+hec | HTTP Event Collector abbreviation, Splunk HEC documentation
+sourcetype | HEC event envelope field, Splunk "Format events for HTTP Event Collector"
+endpoint | HEC endpoint term, Splunk "Use the HTTP Event Collector"
+endpoints | plural of endpoint, Splunk "Use the HTTP Event Collector"
+#
+# General technical vocabulary (standards, Python standard library, POSIX)
+json | JSON data format, RFC 8259
+stdout | POSIX standard output stream
+timeout | general networking term, HTTP client libraries
+timestamp | general term, ISO 8601
+newline | general term, JSON Lines format
+payload | general term, HTTP message body
+url | Uniform Resource Locator, RFC 3986
+api | application programming interface, general term
+ssl | Secure Sockets Layer, general term
+base64 | encoding, RFC 4648 (OCI secret bundle content encoding)
+msg | general log field abbreviation, Python logging LogRecord.msg
+config | general abbreviation for configuration; OCI SDK config file
+auth | general abbreviation for authentication; OCI CLI --auth option
+env | general abbreviation for environment; POSIX env
+SIGTERM | POSIX signal name
+SIGINT | POSIX signal name
+INFO | Python logging level name
+info | Python logging level name, lower case
+DEBUG | Python logging level name
+Content-Type | HTTP header, RFC 9110
