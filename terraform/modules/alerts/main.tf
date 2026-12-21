@@ -92,14 +92,18 @@ resource "oci_functions_application" "alerts" {
 }
 
 resource "oci_functions_function" "alert_forwarder" {
-  application_id = oci_functions_application.alerts.id
-  display_name   = "fn-${local.name_prefix}-alertfwd-01"
-  # image is deprecated in provider 10 in favour of source_details; kept until
-  # the image source_type of source_details is documented.
-  image              = var.function_image
+  application_id     = oci_functions_application.alerts.id
+  display_name       = "fn-${local.name_prefix}-alertfwd-01"
   memory_in_mbs      = var.function_memory_mb
   timeout_in_seconds = var.function_timeout_sec
   freeform_tags      = local.tags
+
+  # source_details replaces the deprecated top-level image attribute
+  # (provider 10); CONTAINER_IMAGE is the source type for an OCIR image.
+  source_details {
+    source_type = "CONTAINER_IMAGE"
+    image       = var.function_image
+  }
 
   lifecycle {
     ignore_changes = [defined_tags]
