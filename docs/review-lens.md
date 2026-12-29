@@ -16,7 +16,8 @@
   such as `ocid1.compartment.oc1..example` and `<namespace>` are fine.
 - INV-3: `git ls-files .claude` lists at most `CLAUDE.md`, `aitk.toml` and a `settings.json` without a `hooks` key.
 - INV-4: IAM is least privilege: every policy statement is scoped to a compartment (tenancy scope only for
-  `objectstorage-namespaces`), no `manage all-resources`, no `any-user`, and secret access is limited by secret ID.
+  `objectstorage-namespaces`), no `manage all-resources`, `any-user` only with a `where` clause on principal type
+  and compartment (the documented Service Connector pattern), and secret access is limited by secret ID.
 - INV-5: no real identifier (OCID, namespace, fingerprint) in the git history or in release assets.
 - INV-6: the HEC token comes from OCI Vault at run time; it is never a Terraform variable default, an output or a
   log value, and HEC certificate verification is on unless switched off explicitly.
