@@ -197,10 +197,10 @@ build-sink: ## Build the HEC sink image
 # ==============================================================================
 
 .PHONY: secrets
-secrets: ## gitleaks on the working tree and on the git history
+secrets: ## gitleaks on the working tree and on the git history of all refs
 	@[ -n "$(GITLEAKS)" ] || { echo "ERROR: gitleaks not found" >&2; exit 1; }
 	$(Q)$(GITLEAKS) dir --no-banner --redact . --config .gitleaks.toml
-	$(Q)$(GITLEAKS) git --no-banner --redact --config .gitleaks.toml .
+	$(Q)$(GITLEAKS) git --no-banner --redact --config .gitleaks.toml --log-opts=--all .
 
 # ==============================================================================
 # Cleanup and info

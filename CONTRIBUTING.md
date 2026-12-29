@@ -12,6 +12,16 @@ Thanks for your interest. Issues and pull requests are welcome.
 - Terraform: display names follow `{resource}-{region}-{env}-{stack}-{component}-{instance}`.
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat(worker): ...`).
 
+## Secret scan before every commit
+
+The repository is public: a credential in a pushed commit stays readable in every clone and fork. Install the
+gitleaks hook once per clone (needs [pre-commit](https://pre-commit.com/)); it scans the staged changes with
+`.gitleaks.toml` before each commit:
+
+```bash
+pre-commit install
+```
+
 ## Before you open a pull request
 
 ```bash
