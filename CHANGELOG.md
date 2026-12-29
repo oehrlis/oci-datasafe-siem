@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - Overview diagram in `README.md` (audit pull path, event push path, Splunk, operators).
+- Review lens `docs/review-lens.md`: crown jewels, invariants `INV-1` to `INV-8`, threat model and non-goals for
+  the periodic repository audit.
 
 ### Changed
 
