@@ -5,13 +5,14 @@
 # Name.......: tf-deploy
 # Author.....: Stefan Oehrli (oes) stefan.oehrli@oradba.ch
 # Editor.....: Stefan Oehrli
-# Date.......: 2026-12-18
+# Date.......: 2026-12-29
 # Version....: v0.1.0
 # Purpose....: Wrapper for terraform init/plan/apply of the forwarder stack with
 #              a plan file, a resource count summary and an explicit
 #              confirmation before apply.
-# Notes......: --dry-run stops after the plan. Exit codes: 0 ok, 2 usage,
-#              3 runtime error.
+# Notes......: --dry-run stops after the plan. Exit codes: 0 ok, 1 not applied
+#              (confirmation declined), 2 usage, 3 runtime error. Runs on
+#              bash 3.2 (macOS /bin/bash) and later.
 # Reference..: docs/operations.md
 # License....: Apache License Version 2.0, January 2004 as shown
 #              at http://www.apache.org/licenses/
@@ -25,15 +26,18 @@ VAR_FILE=""
 DRY_RUN="false"
 AUTO_APPROVE="false"
 DESTROY="false"
+PLAN_FILE="" # global, so the EXIT trap still sees it after main has returned
 # - EOF Default Values ---------------------------------------------------------
 
 # ------------------------------------------------------------------------------
 # Function...: usage
-# Purpose....: Print usage and exit with the given code
+# Purpose....: Print usage and exit with the given code; stderr on error
 # Parameters.: $1 - exit code
 # ------------------------------------------------------------------------------
 usage() {
-    cat <<EOF
+    local code="${1:-0}" fd=1
+    [[ "${code}" -eq 0 ]] || fd=2
+    cat >&"${fd}" <<EOF
 Usage: ${SCRIPT_NAME} --stack <dir> [--var-file <file>] [--dry-run] [--yes] [--destroy]
 
   --stack <dir>      Terraform root directory (e.g. terraform/examples/forwarder)
@@ -43,7 +47,18 @@ Usage: ${SCRIPT_NAME} --stack <dir> [--var-file <file>] [--dry-run] [--yes] [--d
   --destroy          Plan a destroy instead of a create/update
   -h, --help         Show this help
 EOF
-    exit "${1:-0}"
+    exit "${code}"
+}
+
+# ------------------------------------------------------------------------------
+# Function...: cleanup
+# Purpose....: Remove the plan file on exit (it can hold sensitive values)
+# Parameters.: none
+# ------------------------------------------------------------------------------
+cleanup() {
+    if [[ -n "${PLAN_FILE}" ]]; then
+        rm -f "${PLAN_FILE}"
+    fi
 }
 
 # ------------------------------------------------------------------------------
@@ -105,19 +120,25 @@ parse_args() {
 # ------------------------------------------------------------------------------
 main() {
     parse_args "$@"
+    # terraform init enforces required_version of the stack itself.
     command -v terraform >/dev/null 2>&1 || die 3 "terraform not found in PATH"
+    command -v python3 >/dev/null 2>&1 || die 3 "python3 not found in PATH (needed for the plan summary)"
+    if [[ "${DRY_RUN}" != "true" && "${AUTO_APPROVE}" != "true" && ! -t 0 ]]; then
+        die 2 "no terminal for the confirmation: use --dry-run or --yes"
+    fi
 
-    local plan_file plan_args=() summary answer
-    plan_file="$(mktemp -t dsiem-plan.XXXXXX)"
-    trap 'rm -f "${plan_file}"' EXIT
+    local plan_args=() summary answer
+    PLAN_FILE="$(mktemp -t dsiem-plan.XXXXXX)"
+    trap cleanup EXIT
     [[ -n "${VAR_FILE}" ]] && plan_args+=("-var-file=$(cd "$(dirname "${VAR_FILE}")" && pwd)/$(basename "${VAR_FILE}")")
     [[ "${DESTROY}" == "true" ]] && plan_args+=("-destroy")
 
     terraform -chdir="${STACK_DIR}" init -input=false || die 3 "terraform init failed"
-    terraform -chdir="${STACK_DIR}" plan -input=false -out="${plan_file}" "${plan_args[@]}" ||
+    # ${a[@]+"${a[@]}"}: an empty array is "unbound" under set -u in bash < 4.4.
+    terraform -chdir="${STACK_DIR}" plan -input=false -out="${PLAN_FILE}" ${plan_args[@]+"${plan_args[@]}"} ||
         die 3 "terraform plan failed"
 
-    summary="$(terraform -chdir="${STACK_DIR}" show -json "${plan_file}" |
+    summary="$(terraform -chdir="${STACK_DIR}" show -json "${PLAN_FILE}" |
         python3 -c 'import json,sys,collections
 p=json.load(sys.stdin); c=collections.Counter()
 for r in p.get("resource_changes",[]):
@@ -133,10 +154,11 @@ print(", ".join(f"{k}: {v}" for k,v in sorted(c.items())) or "no changes")')" ||
     if [[ "${AUTO_APPROVE}" != "true" ]]; then
         read -r -p "Apply this plan to ${STACK_DIR}? Type 'apply' to continue: " answer
         [[ "${answer}" == "apply" ]] || {
-            echo "INFO: not applied"; return 0
+            echo "INFO: not applied (confirmation declined)" >&2
+            return 1
         }
     fi
-    terraform -chdir="${STACK_DIR}" apply -input=false "${plan_file}" || die 3 "terraform apply failed"
+    terraform -chdir="${STACK_DIR}" apply -input=false "${PLAN_FILE}" || die 3 "terraform apply failed"
     echo "OK: applied"
 }
 

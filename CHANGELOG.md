@@ -10,6 +10,11 @@ All notable changes to this project are documented here. The format follows
 - Overview diagram in `README.md` (audit pull path, event push path, Splunk, operators).
 - Review lens `docs/review-lens.md`: crown jewels, invariants `INV-1` to `INV-8`, threat model and non-goals for
   the periodic repository audit.
+- Pre-commit hook `.pre-commit-config.yaml`: gitleaks 8.30.1 scans the staged changes with `.gitleaks.toml` before
+  every commit; `CONTRIBUTING.md` explains `pre-commit install`.
+- `.gitleaks.toml` detects OCI pre-authenticated request URLs, OCIDs of every resource type, API key fingerprints
+  and Oracle password literals (`IDENTIFIED BY`, SQL*Plus `define`, `user/pw@`, URL credentials, `mkstore`/`orapwd`)
+  in addition to the default rules.
 
 ### Changed
 
@@ -24,6 +29,11 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - `make test-python` accepts an interpreter name on the `PATH` (`PYTHON=python` in CI), not only a file path.
+- `make secrets` scans the history of all refs (`--log-opts=--all`), not only the checked-out branch.
+- `bin/tf-deploy` no longer ends with exit code 1 after a successful run and no longer leaves the plan file behind
+  (the EXIT trap read a variable local to `main`). It runs on bash 3.2 (macOS `/bin/bash`) without `--var-file`
+  or `--destroy`, checks for `python3` before the plan, stops with exit code 2 when it needs a confirmation but has
+  no terminal, ends with exit code 1 when the confirmation is declined, and prints the usage to stderr on errors.
 
 ## [0.2.0] - 2026-12-21
 
