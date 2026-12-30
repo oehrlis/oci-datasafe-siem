@@ -5,13 +5,16 @@
 # Name.......: image-build
 # Author.....: Stefan Oehrli (oes) stefan.oehrli@oradba.ch
 # Editor.....: Stefan Oehrli
-# Date.......: 2026-12-18
-# Version....: v0.1.0
+# Date.......: 2026.12.30
+# Version....: v0.2.0
 # Purpose....: Build and push the forwarder image (and the HEC sink image) for
 #              linux/amd64 and linux/arm64 and print the digest to use in
 #              Terraform.
 # Notes......: Needs docker buildx and a registry login (docker login). With
-#              --dry-run the commands are printed, nothing is built or pushed.
+#              --dry-run the exact commands are printed, nothing is built or
+#              pushed; the docker and login checks are skipped and named.
+#              The digest comes from the build's own metadata file. Exit codes:
+#              0 ok, 2 usage, 3 runtime error (also a missing VERSION).
 # Reference..: docs/operations.md
 # License....: Apache License Version 2.0, January 2004 as shown
 #              at http://www.apache.org/licenses/
@@ -24,30 +27,34 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REGISTRY=""
 REPOSITORY="dsiem-forwarder"
 SINK_REPOSITORY="dsiem-hec-sink"
-TAG="$(cat "${REPO_ROOT}/VERSION" 2>/dev/null || echo "0.0.0")"
+TAG=""
 PLATFORMS="linux/amd64,linux/arm64"
 WITH_SINK="false"
 DRY_RUN="false"
+METADATA_FILE="" # global, so the EXIT trap still sees it after main has returned
+DIGEST_RE='^sha256:[0-9a-f]{64}$'
 # - EOF Default Values ---------------------------------------------------------
 
 # ------------------------------------------------------------------------------
 # Function...: usage
-# Purpose....: Print usage and exit with the given code
+# Purpose....: Print usage and exit with the given code; stderr on error
 # Parameters.: $1 - exit code
 # ------------------------------------------------------------------------------
 usage() {
-    cat <<EOF
+    local code="${1:-0}" fd=1
+    [[ "${code}" -eq 0 ]] || fd=2
+    cat >&"${fd}" <<EOF
 Usage: ${SCRIPT_NAME} --registry <host/namespace> [--repository <name>] [--tag <tag>] [--sink] [--dry-run]
 
   --registry <r>     Registry and namespace, e.g. zrh.ocir.io/<namespace>
   --repository <n>   Forwarder repository (default: ${REPOSITORY})
-  --tag <t>          Image tag (default: content of VERSION)
+  --tag <t>          Image tag (default: content of VERSION; a missing or empty VERSION is an error)
   --platforms <p>    Platforms (default: ${PLATFORMS})
   --sink             Also build and push the HEC sink image (${SINK_REPOSITORY})
-  --dry-run          Print the commands only
+  --dry-run          Check the inputs and print the commands only
   -h, --help         Show this help
 EOF
-    exit "${1:-0}"
+    exit "${code}"
 }
 
 # ------------------------------------------------------------------------------
@@ -61,6 +68,38 @@ die() {
 }
 
 # ------------------------------------------------------------------------------
+# Function...: cleanup
+# Purpose....: Remove the build metadata file on exit
+# Parameters.: none
+# ------------------------------------------------------------------------------
+cleanup() {
+    if [[ -n "${METADATA_FILE}" ]]; then
+        rm -f "${METADATA_FILE}"
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# Function...: read_digest
+# Purpose....: Read the image digest from the metadata file of the build
+# Parameters.: $1 - metadata file
+# Returns....: prints the digest; non-zero if the file holds none
+# ------------------------------------------------------------------------------
+read_digest() {
+    python3 -c 'import json,sys
+print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$1"
+}
+
+# ------------------------------------------------------------------------------
+# Function...: check_inputs
+# Purpose....: Check Containerfile and context directory (both modes, before any build)
+# Parameters.: $1 - containerfile, $2 - context directory
+# ------------------------------------------------------------------------------
+check_inputs() {
+    [[ -f "$1" ]] || die 3 "Containerfile not found: $1"
+    [[ -d "$2" ]] || die 3 "build context not found: $2"
+}
+
+# ------------------------------------------------------------------------------
 # Function...: build_push
 # Purpose....: Build one multi-arch image, push it and print its digest
 # Parameters.: $1 - repository, $2 - containerfile, $3 - context directory
@@ -68,15 +107,18 @@ die() {
 build_push() {
     local repo="$1" file="$2" context="$3" ref digest
     ref="${REGISTRY}/${repo}:${TAG}"
+    local cmd=(docker buildx build --platform "${PLATFORMS}" -f "${file}" -t "${ref}"
+        --build-arg "VERSION=${TAG}" --label "org.opencontainers.image.version=${TAG}" --metadata-file "${METADATA_FILE}" --push "${context}")
     if [[ "${DRY_RUN}" == "true" ]]; then
-        echo "DRY RUN: docker buildx build --platform ${PLATFORMS} -f ${file} -t ${ref} --push ${context}"
+        printf 'DRY RUN: '
+        printf '%q ' "${cmd[@]}"
+        printf '\n'
         return 0
     fi
-    docker buildx build --platform "${PLATFORMS}" -f "${file}" -t "${ref}" \
-        --label "org.opencontainers.image.version=${TAG}" --push "${context}" || die 3 "build of ${ref} failed"
-    digest="$(docker buildx imagetools inspect "${ref}" --format '{{json .Manifest.Digest}}' | tr -d '"')" ||
-        die 3 "cannot read the digest of ${ref}"
-    [[ -n "${digest}" ]] || die 3 "empty digest for ${ref}"
+    : >"${METADATA_FILE}"
+    "${cmd[@]}" || die 3 "build of ${ref} failed"
+    digest="$(read_digest "${METADATA_FILE}")" || die 3 "cannot read the digest of ${ref} from the build metadata"
+    [[ "${digest}" =~ ${DIGEST_RE} ]] || die 3 "digest of ${ref} is not sha256:<64 hex>: '${digest}'"
     echo "OK: ${ref}"
     echo "image reference for Terraform: ${REGISTRY}/${repo}@${digest}"
 }
@@ -122,10 +164,24 @@ main() {
         echo "ERROR: --registry is required" >&2
         usage 2
     }
-    if [[ "${DRY_RUN}" != "true" ]]; then
+    if [[ -z "${TAG}" ]]; then
+        [[ -s "${REPO_ROOT}/VERSION" ]] || die 3 "VERSION is missing or empty and no --tag given"
+        TAG="$(tr -d '[:space:]' <"${REPO_ROOT}/VERSION")"
+        [[ -n "${TAG}" ]] || die 3 "VERSION holds only whitespace and no --tag given"
+    fi
+    if [[ "${DRY_RUN}" == "true" ]]; then
+        echo "DRY RUN: skipped checks: docker and buildx availability, python3, registry login (see 'docker login')"
+    else
         command -v docker >/dev/null 2>&1 || die 3 "docker not found in PATH"
         docker buildx version >/dev/null 2>&1 || die 3 "docker buildx not available"
+        command -v python3 >/dev/null 2>&1 || die 3 "python3 not found in PATH (needed to read the digest)"
     fi
+    check_inputs "${REPO_ROOT}/Containerfile" "${REPO_ROOT}"
+    if [[ "${WITH_SINK}" == "true" ]]; then
+        check_inputs "${REPO_ROOT}/tools/hec-sink/Containerfile" "${REPO_ROOT}/tools/hec-sink"
+    fi
+    METADATA_FILE="$(mktemp -t dsiem-build-meta.XXXXXX)"
+    trap cleanup EXIT
     build_push "${REPOSITORY}" "${REPO_ROOT}/Containerfile" "${REPO_ROOT}"
     if [[ "${WITH_SINK}" == "true" ]]; then
         build_push "${SINK_REPOSITORY}" "${REPO_ROOT}/tools/hec-sink/Containerfile" "${REPO_ROOT}/tools/hec-sink"

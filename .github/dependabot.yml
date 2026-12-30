@@ -1,0 +1,20 @@
+# ------------------------------------------------------------------------------
+# OraDBA - Oracle Database Infrastructure and Security, 5630 Muri, Switzerland
+# ------------------------------------------------------------------------------
+# Name.......: dependabot.yml
+# Author.....: Stefan Oehrli (oes) stefan.oehrli@oradba.ch
+# Editor.....: Stefan Oehrli
+# Date.......: 2026.12.30
+# Purpose....: Weekly update pull requests for the SHA-pinned GitHub Actions
+# Notes......: tools.versions and the requirements locks are refreshed by hand
+#              (make lock); Dependabot does not read them.
+# Reference..: .github/workflows/ci.yml
+# License....: Apache License Version 2.0, January 2004 as shown
+#              at http://www.apache.org/licenses/
+# ------------------------------------------------------------------------------
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

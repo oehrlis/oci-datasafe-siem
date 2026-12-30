@@ -5,14 +5,15 @@
 # Name.......: tf-deploy
 # Author.....: Stefan Oehrli (oes) stefan.oehrli@oradba.ch
 # Editor.....: Stefan Oehrli
-# Date.......: 2026-12-29
-# Version....: v0.1.0
+# Date.......: 2026.12.30
+# Version....: v0.2.0
 # Purpose....: Wrapper for terraform init/plan/apply of the forwarder stack with
 #              a plan file, a resource count summary and an explicit
 #              confirmation before apply.
-# Notes......: --dry-run stops after the plan. Exit codes: 0 ok, 1 not applied
-#              (confirmation declined), 2 usage, 3 runtime error. Runs on
-#              bash 3.2 (macOS /bin/bash) and later.
+# Notes......: --dry-run stops after the plan. --destroy --yes additionally
+#              needs --confirm-destroy <stack directory name>. Exit codes: 0 ok,
+#              1 not applied (confirmation declined), 2 usage, 3 runtime error.
+#              Runs on bash 3.2 (macOS /bin/bash) and later.
 # Reference..: docs/operations.md
 # License....: Apache License Version 2.0, January 2004 as shown
 #              at http://www.apache.org/licenses/
@@ -26,6 +27,7 @@ VAR_FILE=""
 DRY_RUN="false"
 AUTO_APPROVE="false"
 DESTROY="false"
+CONFIRM_DESTROY=""
 PLAN_FILE="" # global, so the EXIT trap still sees it after main has returned
 # - EOF Default Values ---------------------------------------------------------
 
@@ -44,7 +46,9 @@ Usage: ${SCRIPT_NAME} --stack <dir> [--var-file <file>] [--dry-run] [--yes] [--d
   --var-file <file>  Variable file passed to plan
   --dry-run          Init and plan only, never apply
   --yes              Apply without the interactive confirmation
-  --destroy          Plan a destroy instead of a create/update
+  --destroy          Plan a destroy instead of a create/update (DESTROYS all resources of the stack)
+  --confirm-destroy <name>
+                     Required with --destroy --yes: the stack directory name (basename of --stack)
   -h, --help         Show this help
 EOF
     exit "${code}"
@@ -96,6 +100,10 @@ parse_args() {
             --destroy)
                 DESTROY="true"; shift
                 ;;
+            --confirm-destroy)
+                [[ $# -ge 2 ]] || die 2 "--confirm-destroy needs a value"
+                CONFIRM_DESTROY="$2"; shift 2
+                ;;
             -h | --help) usage 0 ;;
             *)
                 echo "ERROR: unknown option: $1" >&2
@@ -110,6 +118,15 @@ parse_args() {
     [[ -d "${STACK_DIR}" ]] || die 2 "stack directory not found: ${STACK_DIR}"
     if [[ -n "${VAR_FILE}" && ! -f "${VAR_FILE}" ]]; then
         die 2 "var file not found: ${VAR_FILE}"
+    fi
+    local stack_name
+    stack_name="$(basename "$(cd "${STACK_DIR}" && pwd)")"
+    if [[ -n "${CONFIRM_DESTROY}" && "${DESTROY}" != "true" ]]; then
+        die 2 "--confirm-destroy only makes sense with --destroy"
+    fi
+    if [[ "${DESTROY}" == "true" && "${AUTO_APPROVE}" == "true" && "${DRY_RUN}" != "true" &&
+        "${CONFIRM_DESTROY}" != "${stack_name}" ]]; then
+        die 2 "--destroy --yes would destroy ${STACK_DIR} without a prompt: add --confirm-destroy ${stack_name}"
     fi
 }
 
@@ -145,21 +162,34 @@ for r in p.get("resource_changes",[]):
     a=r["change"]["actions"]; c["+".join(a)]+=1
 print(", ".join(f"{k}: {v}" for k,v in sorted(c.items())) or "no changes")')" ||
         die 3 "cannot summarise the plan"
-    echo "INFO: plan summary: ${summary}"
+    local verb="apply" label="plan"
+    if [[ "${DESTROY}" == "true" ]]; then
+        verb="destroy"
+        label="DESTROY plan"
+    fi
+    echo "INFO: ${label} summary: ${summary}"
 
     if [[ "${DRY_RUN}" == "true" ]]; then
-        echo "DRY RUN: plan written and discarded, nothing applied"
+        echo "DRY RUN: ${label} written and discarded, nothing applied"
         return 0
     fi
     if [[ "${AUTO_APPROVE}" != "true" ]]; then
-        read -r -p "Apply this plan to ${STACK_DIR}? Type 'apply' to continue: " answer
-        [[ "${answer}" == "apply" ]] || {
+        if [[ "${DESTROY}" == "true" ]]; then
+            read -r -p "DESTROY all resources of ${STACK_DIR}? Type 'destroy' to continue: " answer
+        else
+            read -r -p "Apply this plan to ${STACK_DIR}? Type 'apply' to continue: " answer
+        fi
+        [[ "${answer}" == "${verb}" ]] || {
             echo "INFO: not applied (confirmation declined)" >&2
             return 1
         }
     fi
-    terraform -chdir="${STACK_DIR}" apply -input=false "${PLAN_FILE}" || die 3 "terraform apply failed"
-    echo "OK: applied"
+    terraform -chdir="${STACK_DIR}" apply -input=false "${PLAN_FILE}" || die 3 "terraform ${verb} failed"
+    if [[ "${DESTROY}" == "true" ]]; then
+        echo "OK: destroyed"
+    else
+        echo "OK: applied"
+    fi
 }
 
 main "$@"

@@ -5,8 +5,8 @@
 # Name.......: hecsink.py
 # Author.....: Stefan Oehrli (oes) stefan.oehrli@oradba.ch
 # Editor.....: Stefan Oehrli
-# Date.......: 2026-12-18
-# Version....: v0.1.0
+# Date.......: 2026.12.30
+# Version....: v0.2.0
 # Purpose....: Deterministic stand-in for a Splunk HTTP Event Collector, for
 #              tests, CI and lab equivalence runs. Writes accepted events as
 #              JSON Lines.

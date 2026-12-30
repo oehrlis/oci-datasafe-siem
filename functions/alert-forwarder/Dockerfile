@@ -1,17 +1,16 @@
-# Image of the alert forwarder function. The file is named Dockerfile because
-# the fn CLI only picks up that name; without it fn falls back to a language
-# helper that does not exist for python3.11.
+# Image of the alert forwarder function, built with `make build-alert`.
 #
 # Base images pinned by digest so two builds produce the same bits. Refresh:
 #   docker buildx imagetools inspect fnproject/python:3.11-dev
 #   docker buildx imagetools inspect fnproject/python:3.11
 FROM fnproject/python@sha256:86e385f8fa59bd5a38edf8486778cf457379d6352713ccbb2eb3221e2d39cc93 AS build-stage
 WORKDIR /function
-COPY requirements.txt constraints.txt func.py ./
+COPY requirements.lock func.py ./
 # --no-compile plus checked-hash .pyc: pip's own .pyc carry the source mtime,
 # which makes otherwise identical builds differ. chmod: Functions do not run
 # as root, and COPY keeps the permissions of the checkout.
-RUN pip3 install --target /python/ -r requirements.txt --no-cache-dir --no-compile \
+# requirements.lock carries the hashes of every package (make lock): a changed file fails the build.
+RUN pip3 install --target /python/ --only-binary=:all: --require-hashes -r requirements.lock --no-cache-dir --no-compile \
     && /usr/bin/python3.11 -m compileall -q --invalidation-mode checked-hash /python \
     && chmod -R a+rX /function /python
 
