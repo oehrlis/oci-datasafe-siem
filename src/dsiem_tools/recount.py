@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
-from dsiem_forwarder.cloud import ApiError, AuditApi
+from dsiem_forwarder.cloud import ApiError, AuditApi, ObjectStore
 from dsiem_forwarder.partition import QueryGroup, build_groups
 from dsiem_forwarder.reading import iter_pages
 from dsiem_forwarder.timefmt import format_ts, parse_ts
@@ -46,7 +46,7 @@ def windows_between(start: datetime, end: datetime, width: int) -> list[tuple[da
 def main(
     argv: Sequence[str] | None = None,
     api: AuditApi | None = None,
-    store: common.ToolStore | None = None,
+    store: ObjectStore | None = None,
 ) -> int:
     p = common.parser("recount", "Compare API record counts with a state object or a sink JSONL file.")
     p.add_argument("--compartment", required=True, help="source compartment OCID (read with subtree)")

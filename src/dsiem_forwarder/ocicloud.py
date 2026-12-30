@@ -273,7 +273,10 @@ class OciSecrets:
 def build_object_store(config: dict[str, Any], signer: Any, bucket: str, namespace: str | None) -> OciObjectStore:
     client = _client(oci.object_storage.ObjectStorageClient, config, signer, 60, bounded_retry(180))
     if not namespace:
-        namespace = client.get_namespace().data
+        try:
+            namespace = client.get_namespace().data
+        except _CALL_ERRORS as exc:
+            raise _api_error(exc, "get_namespace") from exc
     return OciObjectStore(client, namespace, bucket)
 
 

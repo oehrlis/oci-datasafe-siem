@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
+from dsiem_forwarder.cloud import ObjectStore
 from dsiem_forwarder.state import ForwarderState, StateFormatError
 from dsiem_forwarder.timefmt import format_ts
 
@@ -19,7 +20,7 @@ def state_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--namespace", default=None, help="Object Storage namespace (looked up when omitted)")
 
 
-def load_state(store: common.ToolStore, prefix: str) -> tuple[ForwarderState, str, str]:
+def load_state(store: ObjectStore, prefix: str) -> tuple[ForwarderState, str, str]:
     name = f"{prefix}position.json"
     found = store.get(name)
     if found is None:
@@ -48,7 +49,7 @@ def summary(state: ForwarderState, etag: str, name: str, windows: int, now: date
     }
 
 
-def main(argv: Sequence[str] | None = None, store: common.ToolStore | None = None) -> int:
+def main(argv: Sequence[str] | None = None, store: ObjectStore | None = None) -> int:
     p = common.parser("state-show", "Print a forwarder's state object (read-only).")
     state_args(p)
     p.add_argument("--windows", type=int, default=10, help="number of last windows to print")
