@@ -49,6 +49,14 @@ class ObjectStore(Protocol):
         """Write an object and return the new ETag. Raises ``PreconditionFailed`` on 412."""
         ...
 
+    def list(self, prefix: str) -> list[str]:
+        """Names of all objects below ``prefix`` (the operator tools use it; the forwarder does not)."""
+        ...
+
+    def delete(self, name: str) -> None:
+        """Delete an object (the operator tools use it; the forwarder does not)."""
+        ...
+
 
 class MetricsApi(Protocol):
     def post(self, namespace: str, compartment_id: str, items: list[dict[str, Any]]) -> None:

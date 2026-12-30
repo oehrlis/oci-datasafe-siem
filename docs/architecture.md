@@ -1,8 +1,9 @@
 # Architecture
 
 The forwarder is one Python process per partition, running on an OCI Container Instance. It reads Data Safe
-audit records, delivers them to Splunk HEC and keeps its position in Object Storage. Behaviour is specified in
-[spec/worker.md](spec/worker.md); this page explains how the code is organised.
+audit records, delivers them to Splunk HEC and keeps its position in Object Storage. This page explains how the
+code is organised; every variable and exit code is in [configuration.md](configuration.md). The clean-room
+specification in [spec/](spec/README.md) is a frozen record and no longer maintained.
 
 ```mermaid
 flowchart LR

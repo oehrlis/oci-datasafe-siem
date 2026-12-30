@@ -168,9 +168,9 @@ the observed behaviour of the public API. In this repository:
 - [src/dsiem_forwarder/](../src/dsiem_forwarder/) implements the workarounds for F1-F3 and F6-F8: page budget and
   adaptive window width (`reading.py`), bounded windows and the position commit (`forwarder.py`), filter splitting
   by length (`partition.py`), late-record recount and trail classification (`checks.py`). The design is explained
-  in [architecture.md](architecture.md) and specified in [spec/worker.md](spec/worker.md).
+  in [architecture.md](architecture.md); the frozen clean-room specification is [spec/worker.md](spec/worker.md).
 - [spec/requirements-from-findings.md](spec/requirements-from-findings.md) maps each finding to a requirement
-  (`FR-1` to `FR-10`).
+  (`FR-1` to `FR-10`) of that specification.
 - The `recount` tool ([operations.md](operations.md), "Completeness check") performs the independent recount of a
   collection-time range against the state object or a sink file.
 - [verification-2026-12.md](verification-2026-12.md) documents the lab equivalence run that confirmed F3 and the

@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from datetime import date, timedelta
 from typing import Any
 
+from dsiem_forwarder.cloud import ObjectStore
 from dsiem_forwarder.envelope import audit_envelope
 from dsiem_forwarder.hec import HecClient, encode_event
 
@@ -20,7 +21,7 @@ def day_prefixes(prefix: str, start: date, end: date) -> list[str]:
     return [f"{prefix}rejected/{start + timedelta(days=i):%Y-%m-%d}/" for i in range(days + 1)]
 
 
-def main(argv: Sequence[str] | None = None, store: common.ToolStore | None = None, hec: HecClient | None = None) -> int:
+def main(argv: Sequence[str] | None = None, store: ObjectStore | None = None, hec: HecClient | None = None) -> int:
     p = common.parser("rejected-list", "List parked (rejected) records; optionally re-send them.")
     state_args(p)
     p.add_argument("--from", dest="start", required=True, help="first UTC date (YYYY-MM-DD)")

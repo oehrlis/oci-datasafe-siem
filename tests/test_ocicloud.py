@@ -10,6 +10,7 @@ from unittest import mock
 import oci
 import pytest
 
+from dsiem_forwarder import ocicloud
 from dsiem_forwarder.cloud import ApiError, PreconditionFailed, WindowTooWide
 from dsiem_forwarder.ocicloud import OciAudit, OciObjectStore, OciSecrets, resolve_auth
 
@@ -83,6 +84,18 @@ def test_list_follows_start_tokens_and_errors_map():
     client.delete_object.side_effect = service_error(404)
     with pytest.raises(ApiError, match="delete_object"):
         store(client).delete("o")
+
+
+def test_namespace_lookup_errors_map(monkeypatch):
+    client = mock.Mock()
+    monkeypatch.setattr(ocicloud, "_client", lambda *args: client)
+    client.get_namespace.return_value = response("ns1")
+    assert ocicloud.build_object_store({}, None, "bkt", None).namespace == "ns1"
+    assert ocicloud.build_object_store({}, None, "bkt", "given").namespace == "given"
+    for failure in (service_error(401, "not authorized"), oci.exceptions.RequestException("reset")):
+        client.get_namespace.side_effect = failure
+        with pytest.raises(ApiError, match="get_namespace"):
+            ocicloud.build_object_store({}, None, "bkt", None)
 
 
 # Data Safe -----------------------------------------------------------------------------------------------

@@ -8,9 +8,9 @@ import os
 import sys
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
-from typing import Any, Protocol, TextIO
+from typing import Any, TextIO
 
-from dsiem_forwarder.cloud import ApiError, PreconditionFailed
+from dsiem_forwarder.cloud import ApiError, ObjectStore, PreconditionFailed
 
 EXIT_OK = 0
 EXIT_FINDING = 1
@@ -24,16 +24,6 @@ class ToolError(Exception):
 
 class UsageError(Exception):
     """Wrong or inconsistent options (exit 2)."""
-
-
-class ToolStore(Protocol):
-    def get(self, name: str) -> tuple[bytes, str] | None: ...
-
-    def put(self, name: str, data: bytes, if_match: str | None = None, if_none_match: str | None = None) -> str: ...
-
-    def list(self, prefix: str) -> list[str]: ...
-
-    def delete(self, name: str) -> None: ...
 
 
 def parser(prog: str, description: str) -> argparse.ArgumentParser:
@@ -50,8 +40,8 @@ def parser(prog: str, description: str) -> argparse.ArgumentParser:
 def _raw_cloud_failure(exc: Exception) -> str | None:
     """Text for an SDK or HTTP exception that escaped without being mapped to ``ApiError``, else None.
 
-    The object store adapter maps only get and put; list, delete and the namespace lookup raise the SDK's own
-    exceptions. A cloud outage is a runtime error (exit 3), never a finding (exit 1).
+    The OCI adapters map their calls to ``ApiError``; this is the safety net for an SDK call outside them. A cloud
+    outage is a runtime error (exit 3), never a finding (exit 1).
     """
     import oci
     import requests
@@ -139,7 +129,7 @@ def oci_config(args: argparse.Namespace) -> tuple[dict[str, Any], Any]:
     return config, signer
 
 
-def object_store(args: argparse.Namespace, bucket: str, namespace: str | None) -> ToolStore:
+def object_store(args: argparse.Namespace, bucket: str, namespace: str | None) -> ObjectStore:
     from dsiem_forwarder.ocicloud import build_object_store
 
     config, signer = oci_config(args)

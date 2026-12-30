@@ -12,14 +12,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
-from dsiem_forwarder.cloud import ApiError, PreconditionFailed
+from dsiem_forwarder.cloud import ApiError, ObjectStore, PreconditionFailed
 from dsiem_forwarder.timefmt import format_ts, parse_ts, truncate_ms
 
 from . import common
 from .state_show import load_state, state_args
 
 
-def main(argv: Sequence[str] | None = None, store: common.ToolStore | None = None, now: datetime | None = None) -> int:
+def main(argv: Sequence[str] | None = None, store: ObjectStore | None = None, now: datetime | None = None) -> int:
     p = common.parser("state-set", "Move a forwarder's position (rewind or skip).")
     state_args(p)
     p.add_argument("--position", required=True, help="new position: ISO-8601 UTC or relative to the current one (-6h)")
