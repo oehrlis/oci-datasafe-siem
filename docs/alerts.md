@@ -82,8 +82,11 @@ docker push zrh.ocir.io/<namespace>/dsiem-alert-forwarder:0.2.0   # note the dig
 bin/tf-deploy --stack terraform/examples/alerts --var-file terraform/examples/alerts/terraform.tfvars
 ```
 
-`function_image` must be pinned by digest (`@sha256:...`); the module rejects a tag. The function application
-needs a private subnet with egress to the HEC; the module creates no network.
+`function_image` must be pinned by digest (`@sha256:` and 64 hex characters); the module rejects a tag. The function
+application needs a private subnet with egress to the HEC; the module creates no network. With `hec_egress_cidr`
+set (not `0.0.0.0/0`) the module gives the function application an egress-only NSG: the HEC CIDR and `hec_port`,
+and with `service_cidr_label` HTTPS to the Oracle Services Network for the Vault. NSG rules add to the subnet's
+security list, so the NSG is a boundary only if the security list is not wider.
 
 ### IAM
 
@@ -92,8 +95,19 @@ With `create_iam = true` (default) the module creates the dynamic group of the f
 
 - `cloudEvents` may push to the stream;
 - the Service Connector (restricted by principal type and compartment) may read the stream and invoke the function;
-- the Functions service may read the image repository and attach to the subnet;
+- the Functions service may read the image repository and attach to the subnet (and, with the NSG, use the network
+  family in the alerts compartment where the NSG lives);
 - the function may read exactly the two HEC secrets.
+
+The dynamic group matches the alert forwarder function by its OCID (`resource.id`), not every function of the
+compartment.
+
+The connector statements use `any-user` with a `where` clause on principal type and compartment, the documented
+Service Connector pattern. Any other connector in the alerts compartment would pass the same clause. To narrow them
+to this connector, apply twice: the connector depends on the policy, so its OCID is unknown on the first apply. After
+the first apply set `connector_ocid` to the output `connector_ocid` and apply again; the three statements then also
+require `request.principal.id`. A re-created connector needs the same two steps again, otherwise it cannot read the
+stream.
 
 ### Check after deployment
 

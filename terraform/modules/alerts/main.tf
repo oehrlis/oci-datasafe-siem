@@ -13,6 +13,7 @@ locals {
   policy_compartment  = var.policy_compartment_ocid != "" ? var.policy_compartment_ocid : var.tenancy_ocid
   secrets_compartment = var.secrets_compartment_ocid != "" ? var.secrets_compartment_ocid : var.alerts_compartment_ocid
   ocir_compartment    = var.ocir_compartment_ocid != "" ? var.ocir_compartment_ocid : var.alerts_compartment_ocid
+  create_nsg          = var.hec_egress_cidr != ""
 
   tags = merge(var.freeform_tags, {
     "dsiem-stack" = var.stack_name
@@ -78,14 +79,60 @@ resource "oci_events_rule" "datasafe" {
   }
 }
 
+# -- network security group: egress only (optional) ----------------------------
+# NSG rules add to the subnet's security list; the NSG is the module's own
+# statement of where the function may connect, the security list must not be
+# wider for it to be a boundary.
+resource "oci_core_network_security_group" "alerts" {
+  count          = local.create_nsg ? 1 : 0
+  compartment_id = var.alerts_compartment_ocid
+  vcn_id         = data.oci_core_subnet.alerts.vcn_id
+  display_name   = "nsg-${local.name_prefix}-alertfwd-01"
+  freeform_tags  = local.tags
+}
+
+resource "oci_core_network_security_group_security_rule" "alerts_egress_hec" {
+  count                     = local.create_nsg ? 1 : 0
+  network_security_group_id = oci_core_network_security_group.alerts[0].id
+  direction                 = "EGRESS"
+  protocol                  = "6"
+  destination_type          = "CIDR_BLOCK"
+  destination               = var.hec_egress_cidr
+  description               = "Splunk HTTP Event Collector"
+  tcp_options {
+    destination_port_range {
+      min = var.hec_port
+      max = var.hec_port
+    }
+  }
+}
+
+# Vault (HEC secrets) through the service gateway.
+resource "oci_core_network_security_group_security_rule" "alerts_egress_osn" {
+  count                     = local.create_nsg && var.service_cidr_label != "" ? 1 : 0
+  network_security_group_id = oci_core_network_security_group.alerts[0].id
+  direction                 = "EGRESS"
+  protocol                  = "6"
+  destination_type          = "SERVICE_CIDR_BLOCK"
+  destination               = var.service_cidr_label
+  description               = "HTTPS to the Oracle Services Network"
+  tcp_options {
+    destination_port_range {
+      min = 443
+      max = 443
+    }
+  }
+}
+
 # -- function ------------------------------------------------------------------
 resource "oci_functions_application" "alerts" {
-  compartment_id = var.alerts_compartment_ocid
-  display_name   = "fnapp-${local.name_prefix}-alerts-01"
-  subnet_ids     = [var.subnet_ocid]
-  config         = local.function_config
-  shape          = "GENERIC_X86"
-  freeform_tags  = local.tags
+  compartment_id             = var.alerts_compartment_ocid
+  display_name               = "fnapp-${local.name_prefix}-alerts-01"
+  subnet_ids                 = [var.subnet_ocid]
+  network_security_group_ids = [for n in oci_core_network_security_group.alerts : n.id]
+  config                     = local.function_config
+  shape                      = "GENERIC_X86"
+  freeform_tags              = local.tags
 
   lifecycle {
     ignore_changes = [defined_tags]

@@ -69,3 +69,27 @@ variable "env_map" {
   type        = map(string)
   default     = {}
 }
+
+variable "hec_egress_cidr" {
+  description = "CIDR of the HEC endpoint. Set: the function application gets an egress-only NSG. Empty: no NSG."
+  type        = string
+  default     = ""
+}
+
+variable "hec_port" {
+  description = "TCP port of the HEC endpoint (NSG rule)."
+  type        = number
+  default     = 8088
+}
+
+variable "service_cidr_label" {
+  description = "Oracle Services Network CIDR label for the NSG (Vault access), e.g. all-zrh-services-in-oracle-services-network."
+  type        = string
+  default     = ""
+}
+
+variable "connector_ocid" {
+  description = "Second apply: output alerts.connector_ocid of the first apply, narrows the connector statements to this connector."
+  type        = string
+  default     = ""
+}
