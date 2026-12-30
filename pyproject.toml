@@ -37,7 +37,7 @@ addopts = "-q"
 [tool.ruff]
 line-length = 120
 target-version = "py312"
-extend-exclude = [".venv", "terraform", "tools/spec-gate.py"]
+extend-exclude = [".venv", "terraform"]
 # The function image runs Python 3.11 (tests/test_consistency.py compares this with its Dockerfile).
 per-file-target-version = { "functions/**" = "py311" }
 

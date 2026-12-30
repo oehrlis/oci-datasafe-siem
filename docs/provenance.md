@@ -13,7 +13,9 @@ non-public code with the same purpose.
    variable names of the earlier code.
 3. **Gate before the build.** `tools/spec-gate.py` collected every name from the earlier code and checked the
    specification for them, plus a list of forbidden terms kept outside the repository. Result:
-   [spec/gate-report.md](spec/gate-report.md) - 0 name hits, 0 forbidden-term hits, no code blocks.
+   [spec/gate-report.md](spec/gate-report.md) - 0 name hits, 0 forbidden-term hits, no code blocks. The gate
+   script and its allow list served only this one check and were removed after the specification was frozen;
+   they remain in the history (`git show 573359a:tools/spec-gate.py`, `git show 573359a:tools/spec-gate-allow.txt`).
 4. **The implementer never had the earlier code.** This repository was created fresh, without the earlier history.
    Its project settings (`.claude/settings.json`) deny reading, editing and shell commands that name the location
    of the earlier code. The run log of the implementing session is checked for that location after the build.
