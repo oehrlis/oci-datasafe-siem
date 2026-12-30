@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import logging
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -400,3 +401,41 @@ def test_existing_fields_are_not_overwritten() -> None:
     event["dsiem_env"] = "given"
     assert fn.enrich(event, fn.load_settings({"DSIEM_ENV_MAP": json.dumps({PROD: "prod"})}))["dsiem_env"] == "given"
     assert "dsiem_env" not in event or event["dsiem_env"] == "given"
+
+
+# -- dependency pins (F-24) ----------------------------------------------------
+ROOT = FUNC.parents[2]
+TEST_TOOLING = {"pytest", "pytest-asyncio", "cython", "pygments", "iniconfig", "pluggy", "wheel", "setuptools"}
+
+
+def pins(path: Path) -> dict[str, str]:
+    """name -> version of every ``name==version`` line (environment markers ignored)."""
+    found: dict[str, str] = {}
+    for line in path.read_text().splitlines():
+        spec = line.split("#", 1)[0].split(";", 1)[0].strip()
+        if "==" not in spec:
+            continue
+        name, version = (part.strip() for part in spec.split("==", 1))
+        key = re.sub(r"[-_.]+", "-", name).lower()
+        assert key not in found, f"{path.name}: {name} pinned twice"
+        found[key] = version
+    assert found, f"{path} has no pins"
+    return found
+
+
+def test_shared_packages_have_the_same_version_in_both_constraints_files() -> None:
+    root = pins(ROOT / "constraints.txt")
+    function = pins(FUNC.parent / "constraints.txt")
+    shared = sorted(root.keys() & function.keys())
+    assert {"oci", "cryptography", "urllib3", "certifi", "requests"} <= set(shared)
+    drift = {name: (root[name], function[name]) for name in shared if root[name] != function[name]}
+    assert drift == {}, f"root vs function constraints differ: {drift}"
+
+
+def test_function_requirements_are_pinned_in_its_closure_without_test_tooling() -> None:
+    closure = pins(FUNC.parent / "constraints.txt")
+    direct = pins(FUNC.parent / "requirements.txt")
+    assert {name: closure.get(name) for name in direct} == direct
+    assert TEST_TOOLING.isdisjoint(closure), sorted(TEST_TOOLING & closure.keys())
+    dockerfile = (FUNC.parent / "Dockerfile").read_text()
+    assert "--no-deps -r constraints.txt" in dockerfile

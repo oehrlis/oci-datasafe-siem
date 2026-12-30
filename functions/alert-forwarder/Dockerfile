@@ -8,10 +8,14 @@
 FROM fnproject/python@sha256:86e385f8fa59bd5a38edf8486778cf457379d6352713ccbb2eb3221e2d39cc93 AS build-stage
 WORKDIR /function
 COPY requirements.txt constraints.txt func.py ./
+# --no-deps installs exactly the runtime closure in constraints.txt: fdk's
+# declared test and build tooling (pytest, Cython, ...) stays out of the image.
+# The import check fails the build when the closure misses a runtime package.
 # --no-compile plus checked-hash .pyc: pip's own .pyc carry the source mtime,
 # which makes otherwise identical builds differ. chmod: Functions do not run
 # as root, and COPY keeps the permissions of the checkout.
-RUN pip3 install --target /python/ -r requirements.txt --no-cache-dir --no-compile \
+RUN pip3 install --target /python/ --no-deps -r constraints.txt --no-cache-dir --no-compile \
+    && PYTHONPATH=/python /usr/bin/python3.11 -c "import fdk.scripts.fdk, oci.auth.signers, oci.secrets, requests" \
     && /usr/bin/python3.11 -m compileall -q --invalidation-mode checked-hash /python \
     && chmod -R a+rX /function /python
 
