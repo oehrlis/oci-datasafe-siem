@@ -5,7 +5,7 @@
 # Author.....: Stefan Oehrli (oes) stefan.oehrli@oradba.ch
 # Editor.....: Stefan Oehrli
 # Date.......: 2026.12.30
-# Version....: v0.2.0
+# Version....: v0.3.0
 # Purpose....: Image of the Data Safe audit forwarder (linux/amd64, linux/arm64)
 # Notes......: Base image pinned by digest; every Python package pinned with
 #              its hashes in requirements.lock (make lock) and installed with

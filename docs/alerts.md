@@ -77,8 +77,8 @@ A wrong `hec_index` makes the HEC reject every event with 400, so every event is
 
 ```bash
 make build-alert                      # local image, linux/amd64 (function shape GENERIC_X86)
-docker tag dsiem-alert-forwarder:0.2.0 zrh.ocir.io/<namespace>/dsiem-alert-forwarder:0.2.0
-docker push zrh.ocir.io/<namespace>/dsiem-alert-forwarder:0.2.0   # note the digest
+docker tag dsiem-alert-forwarder:0.3.0 zrh.ocir.io/<namespace>/dsiem-alert-forwarder:0.3.0
+docker push zrh.ocir.io/<namespace>/dsiem-alert-forwarder:0.3.0   # note the digest
 bin/tf-deploy --stack terraform/examples/alerts --var-file terraform/examples/alerts/terraform.tfvars
 ```
 
