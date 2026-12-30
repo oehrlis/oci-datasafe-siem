@@ -5,7 +5,7 @@
 # Author.....: Stefan Oehrli (oes) stefan.oehrli@oradba.ch
 # Editor.....: Stefan Oehrli
 # Date.......: 2026.12.30
-# Version....: v0.2.0
+# Version....: v0.3.0
 # Purpose....: Image of the HEC test sink for lab equivalence runs
 # Notes......: Standard library only. Configure with HECSINK_* variables, at
 #              least HECSINK_TOKEN. Output goes to /data/events.jsonl.

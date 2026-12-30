@@ -40,8 +40,9 @@ flowchart LR
     ONS --> OPS
 ```
 
-Status: **0.2.0, first public version.** Tested against in-memory fakes and the HEC test sink, and in a lab tenancy
-against the previous implementation (see below). Not yet run for weeks in production in this form.
+Status: **0.3.0.** Tested against in-memory fakes and the HEC test sink. 0.2.0, the first public version, was compared
+in a lab tenancy against the previous implementation (see below); 0.3.0 is tagged only after the same comparison
+against 0.2.0. Not yet run for weeks in production in this form.
 
 ## Origin and method
 

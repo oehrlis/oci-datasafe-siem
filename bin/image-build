@@ -6,7 +6,7 @@
 # Author.....: Stefan Oehrli (oes) stefan.oehrli@oradba.ch
 # Editor.....: Stefan Oehrli
 # Date.......: 2026.12.30
-# Version....: v0.2.0
+# Version....: v0.3.0
 # Purpose....: Build and push the forwarder image (and the HEC sink image) for
 #              linux/amd64 and linux/arm64 and print the digest to use in
 #              Terraform.
