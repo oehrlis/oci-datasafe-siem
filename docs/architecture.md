@@ -72,3 +72,33 @@ The container instance restarts the process (`restart policy ALWAYS`); exit code
 
 Data Safe alerts and control-plane events are not read by the forwarder: they arrive as OCI Events and take a
 separate, event-driven path (Events rules, stream, Service Connector, function). See [alerts.md](alerts.md).
+
+## Terraform modules
+
+### Dedicated forwarder compartment
+
+The dynamic group of the forwarder matches every container instance in `forwarder_compartment_ocid`
+(`resource.type = 'computecontainerinstance'` and the compartment). Dynamic-group matching rules accept defined tags
+but not freeform tags, and a narrowing by container instance OCID would break on every image update, which replaces
+the instance. The module therefore relies on a **dedicated compartment**: run nothing but the forwarder container
+instances in `forwarder_compartment_ocid`. Any other container instance there would inherit read access to the HEC
+token secret, `manage objects` in the state bucket and read access to the audit records.
+
+The alert path does not have this limit: its dynamic group matches the function by OCID (see
+[alerts.md](alerts.md)).
+
+### Module outputs
+
+The outputs are the API of the modules for calling root modules; not every output is used by the examples.
+
+| Module | Output | Use |
+| --- | --- | --- |
+| `forwarder` | `region`, `container_instance_ids`, `state_bucket` | Input to the helper tools (`--region`, `--bucket`) and to checks |
+| `forwarder` | `log_ids` | Custom log per forwarder key, for log routing (Service Connector to a SIEM or archive) |
+| `forwarder` | `alarm_ids` | Alarm per `<key>-<check>`, for subscriptions or dashboards managed elsewhere |
+| `forwarder` | `dynamic_group_name` | For additional policies managed outside the module |
+| `forwarder` | `forwarder_environment` | Sensitive: environment of each instance (secret OCIDs only) |
+| `alerts` | `stream_ocid`, `function_ocid`, `connector_ocid` | Checks; `connector_ocid` is the input of the second apply |
+| `alerts` | `event_rule_ocids`, `policy_statements`, `function_config` | Rules and IAM managed elsewhere (`create_iam = false`) |
+| `notifications` | `topic_ocids`, `event_rule_ocids` | Subscriptions and rules managed outside the module |
+| all | `display_names` | Naming convention check in the module tests |
