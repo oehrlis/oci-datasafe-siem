@@ -37,6 +37,7 @@ locals {
     DSIEM_ENV_MAP               = jsonencode(var.env_map)
     DSIEM_TARGET_LOOKUP         = jsonencode(var.target_lookup)
     DSIEM_DEBUG                 = "false"
+    DSIEM_LOG_ONLY              = var.log_only ? "true" : "false"
   }
 }
 

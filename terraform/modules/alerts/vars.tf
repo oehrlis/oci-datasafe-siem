@@ -103,6 +103,12 @@ variable "hec_tls_verify" {
   default     = true
 }
 
+variable "log_only" {
+  description = "Log the events instead of forwarding them (DSIEM_LOG_ONLY). Without it, a missing or PLACEHOLDER HEC URL fails every invocation."
+  type        = bool
+  default     = false
+}
+
 variable "env_map" {
   description = "Compartment OCID to environment label (dsiem_env, HEC source oci:datasafe:<env>). Unmapped compartments arrive as unknown."
   type        = map(string)

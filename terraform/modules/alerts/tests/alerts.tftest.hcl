@@ -93,6 +93,11 @@ run "function_gets_dsiem_configuration_only" {
     condition     = output.function_config["DSIEM_HEC_TLS_VERIFY"] == "true"
     error_message = "TLS verification must be on by default."
   }
+
+  assert {
+    condition     = output.function_config["DSIEM_LOG_ONLY"] == "false"
+    error_message = "Log-only mode must be off unless switched on explicitly."
+  }
 }
 
 run "secrets_are_scoped_to_the_two_hec_secrets" {

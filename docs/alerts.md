@@ -43,8 +43,9 @@ The module sets the function application's configuration; every key carries the 
 | Variable | Module input | Meaning |
 | --- | --- | --- |
 | `DSIEM_HEC_URL_SECRET_OCID`, `DSIEM_HEC_TOKEN_SECRET_OCID` | `hec_url_secret_ocid`, `hec_token_secret_ocid` | Vault secrets of the HEC; the forwarder can use the same secrets |
+| `DSIEM_LOG_ONLY` | `log_only` | `false`; `true` logs the events instead of forwarding them |
 | `DSIEM_HEC_INDEX` | `hec_index` | Splunk index, sent only when set |
-| `DSIEM_HEC_TLS_VERIFY` | `hec_tls_verify` | `true` by default |
+| `DSIEM_HEC_TLS_VERIFY` | `hec_tls_verify` | `true` by default; `false` also allows an `http://` URL |
 | `DSIEM_ENV_MAP` | `env_map` | Compartment OCID -> environment label: `dsiem_env` and HEC source `oci:datasafe:<env>` |
 | `DSIEM_TARGET_LOOKUP` | `target_lookup` | Target OCID -> `{name, type}`: `dsiem_target_name`, `dsiem_target_type`, HEC `host` |
 | `DSIEM_DEBUG` | - | `false`; `true` logs full event bodies |
@@ -53,9 +54,24 @@ Booleans accept `true|false|yes|no|1|0`; any other value, or a map that is not a
 with an error that names the variable. An event from an unmapped compartment is delivered with
 `dsiem_env=unknown` and a warning that names the compartment, so a gap in `env_map` is visible.
 
-Without a URL secret, or with the secret value `PLACEHOLDER`, the function runs in **log-only mode**: it logs each
-event (envelope only unless `DSIEM_DEBUG=true`, because alert bodies can carry SQL text and user names), forwards
-nothing and says so in a warning. A HEC status outside 2xx raises, so the connector retries the batch.
+**Log-only mode** runs only with `DSIEM_LOG_ONLY=true` (module input `log_only`): the function logs each event
+(envelope only unless `DSIEM_DEBUG=true`, because alert bodies can carry SQL text and user names), forwards nothing
+and says so in a warning. Without that switch a missing URL secret, an empty secret or the value `PLACEHOLDER` is an
+error: the invocation fails and the events stay in the stream, so a forgotten secret never looks like a working
+path.
+
+The HEC URL must use `https` unless `DSIEM_HEC_TLS_VERIFY=false`, the same rule as the forwarder; the function checks
+it before the first POST. How the function reacts to the HEC:
+
+| HEC reply | Reaction |
+| --- | --- |
+| 2xx | Batch delivered |
+| 400, 413 | The batch is split in halves until the rejected single events are found; each is dropped with an error line in the invoke log (`eventID`, `eventType`, status, HEC reply - never the token), the rest is delivered |
+| 401, 403 | The cached HEC secrets are dropped and read again once (token rotated in the vault); a second refusal fails the invocation |
+| 429, 5xx, any other status, connection error | The invocation fails, the connector retries the batch |
+
+A dropped event is lost for the SIEM: search the invoke log for `HEC rejected event` after a format or index change.
+A wrong `hec_index` makes the HEC reject every event with 400, so every event is dropped with an error line.
 
 ### Image and deployment
 

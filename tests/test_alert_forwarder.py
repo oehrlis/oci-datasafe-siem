@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import importlib.util
+import io
 import json
 import logging
 import sys
@@ -42,24 +43,53 @@ def sch_body(*events: Any) -> bytes:
 
 
 class FakeSecrets:
-    def __init__(self, values: dict[str, str]) -> None:
+    def __init__(self, values: dict[str, str], error: Exception | None = None) -> None:
         self.values = values
+        self.error = error
         self.calls = 0
 
     def get_secret_bundle(self, secret_id: str) -> Any:
         self.calls += 1
+        if self.error is not None:
+            raise self.error
         content = base64.b64encode(self.values[secret_id].encode()).decode()
         return SimpleNamespace(data=SimpleNamespace(secret_bundle_content=SimpleNamespace(content=content)))
 
 
 class FakeSession:
-    def __init__(self, status: int = 200) -> None:
+    """HEC double: a fixed status, a script of statuses, or a status for posts carrying given event IDs."""
+
+    def __init__(
+        self,
+        status: int = 200,
+        script: list[int] | None = None,
+        reject_ids: set[str] | None = None,
+        reject_status: int = 400,
+        error: Exception | None = None,
+    ) -> None:
         self.status = status
+        self.script = list(script or [])
+        self.reject_ids = reject_ids or set()
+        self.reject_status = reject_status
+        self.error = error
         self.posts: list[dict[str, Any]] = []
 
     def post(self, url: str, **kwargs: Any) -> Any:
         self.posts.append({"url": url, **kwargs})
-        return SimpleNamespace(status_code=self.status, text='{"text":"Success","code":0}')
+        if self.error is not None:
+            raise self.error
+        if self.script:
+            status = self.script.pop(0)
+        elif self.reject_ids and self.reject_ids & set(posted_ids(kwargs["data"])):
+            status = self.reject_status
+        else:
+            status = self.status
+        text = '{"text":"Success","code":0}' if status == 200 else '{"text":"Invalid data format","code":6}'
+        return SimpleNamespace(status_code=status, text=text)
+
+
+def posted_ids(data: bytes) -> list[str]:
+    return [json.loads(line)["event"].get("eventID", "") for line in data.decode().splitlines()]
 
 
 @pytest.fixture(autouse=True)
@@ -157,21 +187,179 @@ def test_no_index_and_no_time_when_absent() -> None:
     assert "time" not in body
 
 
-def test_hec_error_raises_so_the_connector_retries() -> None:
-    with pytest.raises(RuntimeError, match="503"):
-        fn.forward(sch_body(cloud_event("generateauditalert")), settings(), FakeSecrets(SECRETS), FakeSession(503))
+@pytest.mark.parametrize("status", [500, 503, 429, 404])
+def test_hec_error_raises_so_the_connector_retries(status: int) -> None:
+    with pytest.raises(fn.HecError, match=str(status)):
+        fn.forward(sch_body(cloud_event("generateauditalert")), settings(), FakeSecrets(SECRETS), FakeSession(status))
 
 
-def test_log_only_mode_without_url_or_placeholder(caplog: pytest.LogCaptureFixture) -> None:
+def test_log_only_mode_needs_the_explicit_switch(caplog: pytest.LogCaptureFixture) -> None:
     session = FakeSession()
+    secrets = FakeSecrets({})
     with caplog.at_level(logging.INFO):
-        result = fn.forward(sch_body(cloud_event("generateauditalert")), fn.load_settings({}), FakeSecrets({}), session)
-    assert result["mode"] == "log_only"
-    assert result["logged"] == 1
+        result = fn.forward(
+            sch_body(cloud_event("generateauditalert")), fn.load_settings({"DSIEM_LOG_ONLY": "true"}), secrets, session
+        )
+    assert result == {"status": "ok", "forwarded": 0, "mode": "log_only", "logged": 1}
     assert "log-only mode" in caplog.text
-    secrets = FakeSecrets({"url": "PLACEHOLDER", "token": "x"})
-    assert fn.forward(sch_body(cloud_event("generateauditalert")), settings(), secrets, session)["mode"] == "log_only"
     assert session.posts == []
+    assert secrets.calls == 0
+
+
+@pytest.mark.parametrize(
+    ("env", "values", "message"),
+    [
+        ({}, {}, "DSIEM_HEC_URL_SECRET_OCID"),
+        ({"DSIEM_HEC_URL_SECRET_OCID": "url", "DSIEM_HEC_TOKEN_SECRET_OCID": "token"}, {**SECRETS, "url": ""}, "empty"),
+        (
+            {"DSIEM_HEC_URL_SECRET_OCID": "url", "DSIEM_HEC_TOKEN_SECRET_OCID": "token"},
+            {**SECRETS, "url": "PLACEHOLDER"},
+            "PLACEHOLDER",
+        ),
+        (
+            {"DSIEM_HEC_URL_SECRET_OCID": "url", "DSIEM_HEC_TOKEN_SECRET_OCID": "token"},
+            {**SECRETS, "token": "PLACEHOLDER"},
+            "token secret",
+        ),
+    ],
+)
+def test_missing_or_placeholder_hec_without_switch_fails_the_invocation(
+    env: dict[str, str], values: dict[str, str], message: str
+) -> None:
+    session = FakeSession()
+    with pytest.raises(fn.ConfigError, match=message):
+        fn.forward(sch_body(cloud_event("generateauditalert")), fn.load_settings(env), FakeSecrets(values), session)
+    assert session.posts == []
+
+
+@pytest.mark.parametrize(
+    ("url", "tls", "ok"),
+    [
+        ("http://hec.example.com:8088", "true", False),
+        ("http://hec.example.com:8088", "false", True),
+        ("ftp://hec.example.com", "false", False),
+        ("hec.example.com:8088", "true", False),
+        ("https://hec.example.com:8088/services/collector/event", "true", True),
+    ],
+)
+def test_hec_url_scheme_is_checked_before_the_first_post(url: str, tls: str, ok: bool) -> None:
+    session = FakeSession()
+    secrets = FakeSecrets({**SECRETS, "url": url})
+    cfg = settings(DSIEM_HEC_TLS_VERIFY=tls)
+    if ok:
+        assert fn.forward(sch_body(cloud_event("generateauditalert")), cfg, secrets, session)["forwarded"] == 1
+        assert session.posts[0]["url"].endswith("/services/collector/event")
+    else:
+        with pytest.raises(fn.ConfigError) as info:
+            fn.forward(sch_body(cloud_event("generateauditalert")), cfg, secrets, session)
+        assert "hec.example.com" not in str(info.value)
+        assert session.posts == []
+
+
+def event_with_id(event_id: str) -> dict[str, Any]:
+    event = cloud_event("generateauditalert")
+    event["eventID"] = event_id
+    return event
+
+
+@pytest.mark.parametrize("status", [400, 413])
+def test_rejected_single_event_is_dropped_and_the_rest_delivered(status: int, caplog: pytest.LogCaptureFixture) -> None:
+    session = FakeSession(reject_ids={"e-bad"}, reject_status=status)
+    batch = sch_body(*(event_with_id(f"e-{i}") for i in range(4)), event_with_id("e-bad"), event_with_id("e-5"))
+    with caplog.at_level(logging.INFO):
+        result = fn.forward(batch, settings(), FakeSecrets(SECRETS), session)
+    assert result == {"status": "ok", "forwarded": 5, "dropped": 1}
+    accepted = [i for p in session.posts if "e-bad" not in posted_ids(p["data"]) for i in posted_ids(p["data"])]
+    assert sorted(accepted) == ["e-0", "e-1", "e-2", "e-3", "e-5"]
+    errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1
+    assert "eventID=e-bad" in errors[0] and f"status={status}" in errors[0]
+    assert SECRETS["token"] not in caplog.text
+
+
+def test_every_event_rejected_is_dropped_not_retried() -> None:
+    session = FakeSession(400)
+    result = fn.forward(sch_body(event_with_id("a"), event_with_id("b")), settings(), FakeSecrets(SECRETS), session)
+    assert result == {"status": "ok", "forwarded": 0, "dropped": 2}
+    assert len(session.posts) == 3
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_refused_token_reads_the_secrets_again_once(status: int) -> None:
+    secrets = FakeSecrets(dict(SECRETS))
+    session = FakeSession(script=[status, 200])
+    cfg = settings()
+    fn.read_secret(secrets, "token")  # warm cache with the old token
+    secrets.values["token"] = "11111111-1111-1111-1111-111111111111"  # rotated in the vault
+    result = fn.forward(sch_body(cloud_event("generateauditalert")), cfg, secrets, session)
+    assert result == {"status": "ok", "forwarded": 1}
+    assert [p["headers"]["Authorization"] for p in session.posts] == [
+        f"Splunk {SECRETS['token']}",
+        "Splunk 11111111-1111-1111-1111-111111111111",
+    ]
+
+
+def test_refused_token_after_the_new_read_raises() -> None:
+    secrets = FakeSecrets(SECRETS)
+    session = FakeSession(401)
+    with pytest.raises(fn.HecAuthError, match="401"):
+        fn.forward(sch_body(cloud_event("generateauditalert")), settings(), secrets, session)
+    assert len(session.posts) == 2
+    assert secrets.calls == 4
+
+
+def test_connection_error_raises_without_the_host() -> None:
+    session = FakeSession(error=ConnectionError("hec.example.com:8088 connection refused"))
+    with pytest.raises(fn.HecError) as info:
+        fn.forward(sch_body(cloud_event("generateauditalert")), settings(), FakeSecrets(SECRETS), session)
+    assert "ConnectionError" in str(info.value)
+    assert "hec.example.com" not in str(info.value)
+
+
+def test_vault_error_raises_and_caches_nothing() -> None:
+    secrets = FakeSecrets(SECRETS, error=RuntimeError("ServiceError 404 NotAuthorizedOrNotFound"))
+    with pytest.raises(RuntimeError, match="NotAuthorizedOrNotFound"):
+        fn.forward(sch_body(cloud_event("generateauditalert")), settings(), secrets, FakeSession())
+    assert fn._SECRET_CACHE == {}
+
+
+@pytest.mark.parametrize("raw", [b"{not json", b'"text"', b"42", b"\xff\xfe"])
+def test_broken_body_raises(raw: bytes) -> None:
+    secrets = FakeSecrets(SECRETS)
+    with pytest.raises(ValueError, match="request body"):
+        fn.forward(raw, settings(), secrets, FakeSession())
+    assert secrets.calls == 0
+
+
+class FakeFdkResponse:
+    def __init__(self, ctx: Any, response_data: str, headers: dict[str, str]) -> None:
+        self.ctx = ctx
+        self.response_data = response_data
+        self.headers = headers
+
+
+@pytest.fixture
+def runtime(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    fake_fdk = SimpleNamespace(response=SimpleNamespace(Response=FakeFdkResponse))
+    monkeypatch.setitem(sys.modules, "fdk", fake_fdk)
+    monkeypatch.setitem(sys.modules, "fdk.response", fake_fdk.response)
+    state = {"settings": settings(), "secrets": FakeSecrets(SECRETS), "session": FakeSession()}
+    monkeypatch.setattr(fn, "_RUNTIME", state)
+    return state
+
+
+def test_handler_forwards_the_request_body(runtime: dict[str, Any]) -> None:
+    result = fn.handler("ctx", io.BytesIO(sch_body(cloud_event("generateauditalert"))))
+    assert json.loads(result.response_data) == {"status": "ok", "forwarded": 1}
+    assert result.headers == {"Content-Type": "application/json"}
+    assert len(runtime["session"].posts) == 1
+    assert json.loads(fn.handler("ctx", None).response_data) == {"status": "ok", "forwarded": 0}
+
+
+def test_handler_lets_a_hec_error_fail_the_invocation(runtime: dict[str, Any]) -> None:
+    runtime["session"] = FakeSession(503)
+    with pytest.raises(fn.HecError):
+        fn.handler("ctx", io.BytesIO(sch_body(cloud_event("generateauditalert"))))
 
 
 def test_secrets_are_read_once_per_container() -> None:
@@ -192,6 +380,7 @@ def test_empty_batch_does_not_touch_vault() -> None:
     [
         ({"DSIEM_HEC_TLS_VERIFY": "maybe"}, "DSIEM_HEC_TLS_VERIFY"),
         ({"DSIEM_DEBUG": "TRUE!"}, "DSIEM_DEBUG"),
+        ({"DSIEM_LOG_ONLY": "on"}, "DSIEM_LOG_ONLY"),
         ({"DSIEM_ENV_MAP": "[1]"}, "DSIEM_ENV_MAP must be a JSON object"),
         ({"DSIEM_TARGET_LOOKUP": "{"}, "DSIEM_TARGET_LOOKUP is not valid JSON"),
     ],
