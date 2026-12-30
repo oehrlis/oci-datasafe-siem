@@ -324,6 +324,58 @@ def test_vault_error_raises_and_caches_nothing() -> None:
     assert fn._SECRET_CACHE == {}
 
 
+# The HEC token never reaches a log line ------------------------------------------------------------------
+TOKEN = SECRETS["token"]
+
+
+def logged_failure(caplog: pytest.LogCaptureFixture, call: Any) -> str:
+    """Run a failing invocation at debug level and log the escaping exception with its traceback and cause chain,
+    as a runtime would; return everything that was logged."""
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(Exception) as info:
+            call()
+        logging.getLogger("functions.runtime").error("invocation failed: %s", info.value, exc_info=info.value)
+    return caplog.text
+
+
+def test_token_check_sees_a_logged_token(caplog: pytest.LogCaptureFixture) -> None:
+    """Positive control: the same capture shows the token once anything logs it."""
+
+    def leaky() -> None:
+        fn.logger.debug("Authorization: Splunk %s", TOKEN)
+        fn.forward(sch_body(cloud_event("generateauditalert")), settings(), FakeSecrets(SECRETS), FakeSession(500))
+
+    assert TOKEN in logged_failure(caplog, leaky)
+
+
+@pytest.mark.parametrize(
+    "session",
+    [FakeSession(500), FakeSession(503), FakeSession(error=ConnectionError("hec.example.com:8088 connection refused"))],
+    ids=["500", "503", "transport"],
+)
+def test_hec_failure_never_logs_the_token(session: FakeSession, caplog: pytest.LogCaptureFixture) -> None:
+    cfg = settings(DSIEM_DEBUG="true")
+    text = logged_failure(
+        caplog, lambda: fn.forward(sch_body(cloud_event("generateauditalert")), cfg, FakeSecrets(SECRETS), session)
+    )
+    assert "invocation failed" in text and "Traceback" in text
+    assert session.posts and session.posts[0]["headers"]["Authorization"] == f"Splunk {TOKEN}"  # the token was used
+    assert TOKEN not in text
+
+
+def test_vault_failure_after_a_refused_token_never_logs_the_token(caplog: pytest.LogCaptureFixture) -> None:
+    secrets = FakeSecrets(SECRETS)
+    fn.read_secret(secrets, "url")
+    fn.read_secret(secrets, "token")  # the token is known to the function
+    secrets.error = RuntimeError("ServiceError 500 InternalServerError")  # the new read after the 401 fails
+    cfg = settings(DSIEM_DEBUG="true")
+    text = logged_failure(
+        caplog, lambda: fn.forward(sch_body(cloud_event("generateauditalert")), cfg, secrets, FakeSession(401))
+    )
+    assert "InternalServerError" in text and "reading the HEC secrets again" in text
+    assert TOKEN not in text
+
+
 @pytest.mark.parametrize("raw", [b"{not json", b'"text"', b"42", b"\xff\xfe"])
 def test_broken_body_raises(raw: bytes) -> None:
     secrets = FakeSecrets(SECRETS)
