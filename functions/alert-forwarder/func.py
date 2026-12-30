@@ -27,8 +27,10 @@ Configuration (environment variables, all optional unless noted):
 HEC responses: 400 and 413 split the batch in halves until the rejected single
 events are found; each is dropped with an error log line (event ID and status).
 401 and 403 drop the cached secrets and retry once with freshly read values
-(token rotation). Every other non-2xx status, 429 and 5xx included, and every
-connection error raises, so the Service Connector retries the batch.
+(token rotation). Only HTTP 200 with the body ``{"code": 0}`` is a delivery
+(the forwarder's rule); every other answer - 429, 5xx, another 2xx, a 200
+without success code, a redirect (never followed) - and every connection error
+raises, so the Service Connector retries the batch.
 """
 
 from __future__ import annotations
@@ -314,10 +316,25 @@ def _post(session: Any, url: str, token: str, events: list[dict[str, Any]], sett
             headers={"Authorization": f"Splunk {token}", "Content-Type": "application/json"},
             timeout=HEC_TIMEOUT_SEC,
             verify=settings.tls_verify,
+            allow_redirects=False,
         )
     except Exception as exc:  # any transport failure: the connector retries the batch
         # The exception text of the HTTP client names host and port; the class name is enough here.
         raise HecError(f"HEC not reachable: {type(exc).__name__}") from exc
+
+
+def hec_accepted(response: Any) -> bool:
+    """HTTP 200 with the HEC success body ``{"code": 0}``, the same rule as the forwarder.
+
+    A 200 from a proxy or a login portal, any other 2xx and a redirect are no acceptance.
+    """
+    if response.status_code != 200:
+        return False
+    try:
+        body = json.loads(response.text)
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("code") == 0
 
 
 def post_events(session: Any, url: str, token: str, events: list[dict[str, Any]], settings: Settings) -> int:
@@ -325,12 +342,13 @@ def post_events(session: Any, url: str, token: str, events: list[dict[str, Any]]
 
     400 and 413 split the batch in halves until single events remain; a rejected
     single event is dropped with an error line (event ID, status, HEC reply). 401
-    and 403 raise :class:`HecAuthError`, every other non-2xx status raises
-    :class:`HecError`.
+    and 403 raise :class:`HecAuthError`; every other answer that is not an
+    acceptance (:func:`hec_accepted`) raises :class:`HecError`, so the connector
+    retries the batch.
     """
     response = _post(session, url, token, events, settings)
     status = response.status_code
-    if 200 <= status < 300:
+    if hec_accepted(response):
         return len(events)
     if status in HEC_AUTH_STATUSES:
         raise HecAuthError(f"HEC refused the token: status {status}")

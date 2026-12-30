@@ -16,8 +16,9 @@ Fixes from the repository audit of 2026-12-29 (62 findings, no release blocker).
 - **Forwarder:** a series of HEC rejections stops the pass with exit code 3 instead of parking the whole stream:
   every event of a batch rejected, or `DSIEM_HEC_REJECT_STOP` (default 50) events in a row. Nothing of that batch
   is parked and the position is not committed. Single rejected records are still parked.
-- **Forwarder:** a HEC answer counts as accepted only with HTTP 200 and the body `{"code": 0}`; redirects are not
-  followed.
+- **Forwarder and alert function:** a HEC answer counts as accepted only with HTTP 200 and the body `{"code": 0}`;
+  redirects are not followed. The function lets the connector retry every other answer (it accepted any 2xx
+  before).
 - **Tools:** `--token` is gone from `hec-smoke` and `rejected-list`; use `--token-secret`, `--token-stdin` or
   `DSIEM_HEC_TOKEN`.
 - **`tf-deploy`:** `--destroy --yes` needs `--confirm-destroy <stack directory name>`.

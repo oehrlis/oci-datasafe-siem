@@ -67,7 +67,9 @@ class FakeSession:
         reject_ids: set[str] | None = None,
         reject_status: int = 400,
         error: Exception | None = None,
+        body: str | None = None,
     ) -> None:
+        self.body = body
         self.status = status
         self.script = list(script or [])
         self.reject_ids = reject_ids or set()
@@ -85,7 +87,10 @@ class FakeSession:
             status = self.reject_status
         else:
             status = self.status
-        text = '{"text":"Success","code":0}' if status == 200 else '{"text":"Invalid data format","code":6}'
+        if self.body is not None:
+            text = self.body
+        else:
+            text = '{"text":"Success","code":0}' if status == 200 else '{"text":"Invalid data format","code":6}'
         return SimpleNamespace(status_code=status, text=text)
 
 
@@ -192,6 +197,30 @@ def test_no_index_and_no_time_when_absent() -> None:
 def test_hec_error_raises_so_the_connector_retries(status: int) -> None:
     with pytest.raises(fn.HecError, match=str(status)):
         fn.forward(sch_body(cloud_event("generateauditalert")), settings(), FakeSecrets(SECRETS), FakeSession(status))
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (200, "<html>proxy login</html>"),
+        (200, '{"text":"Invalid token","code":4}'),
+        (200, "[]"),
+        (201, '{"text":"Success","code":0}'),
+        (204, ""),
+        (302, ""),
+    ],
+)
+def test_only_200_with_success_code_counts_as_delivered(status: int, body: str) -> None:
+    session = FakeSession(status, body=body)
+    with pytest.raises(fn.HecError, match=str(status)):
+        fn.forward(sch_body(cloud_event("generateauditalert")), settings(), FakeSecrets(SECRETS), session)
+    assert len(session.posts) == 1, "a non-acceptance is retried by the connector, not split or re-posted"
+
+
+def test_redirects_are_not_followed() -> None:
+    session = FakeSession()
+    fn.forward(sch_body(cloud_event("generateauditalert")), settings(), FakeSecrets(SECRETS), session)
+    assert session.posts[0]["allow_redirects"] is False
 
 
 def test_log_only_mode_needs_the_explicit_switch(caplog: pytest.LogCaptureFixture) -> None:
