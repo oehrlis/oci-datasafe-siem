@@ -87,8 +87,8 @@ Run the sink and send a test event:
 
 ```bash
 python3 tools/hec-sink/hecsink.py --token 00000000-0000-0000-0000-000000000000 --out /tmp/events.jsonl &
-.venv/bin/python -m dsiem_tools.hec_smoke --url http://127.0.0.1:8088 \
-  --token 00000000-0000-0000-0000-000000000000 --insecure
+DSIEM_HEC_TOKEN=00000000-0000-0000-0000-000000000000 \
+  .venv/bin/python -m dsiem_tools.hec_smoke --url http://127.0.0.1:8088 --insecure
 ```
 
 ## Deployment in short

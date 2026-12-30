@@ -2,53 +2,49 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
 import requests
 
+from dsiem_forwarder.hec import HecClient, encode_event
 from dsiem_forwarder.settings import check_hec_url
 
 from . import common
 
 
-def resolve_secret(args: object, secret_id: str) -> str:
-    import oci
-
-    from dsiem_forwarder.ocicloud import OciSecrets
-
-    config, signer = common.oci_config(args)  # type: ignore[arg-type]
-    kwargs = {"signer": signer} if signer is not None else {}
-    try:
-        return OciSecrets(oci.secrets.SecretsClient(config, **kwargs)).read(secret_id)
-    except Exception as exc:
-        raise common.ToolError(f"cannot read secret {secret_id}: {exc}") from exc
-
-
 def main(argv: Sequence[str] | None = None, session: requests.Session | None = None) -> int:
-    p = common.parser("hec-smoke", "Check a HEC endpoint: health, then one marked test event.")
+    p = common.parser(
+        "hec-smoke",
+        "Check a HEC endpoint: health, then one marked test event. "
+        f"The token comes from --token-secret, --token-stdin or ${common.TOKEN_ENV}.",
+    )
     p.add_argument("--url", help="HEC base URL, e.g. https://splunk.example.com:8088")
-    p.add_argument("--token", help="HEC token (prefer --token-secret)")
     p.add_argument("--url-secret", help="Vault secret OCID holding the URL")
-    p.add_argument("--token-secret", help="Vault secret OCID holding the token")
+    common.add_token_args(p)
     p.add_argument("--index", default=None)
     p.add_argument("--sourcetype", default="oci:datasafe:forwarder")
     p.add_argument("--insecure", action="store_true", help="skip certificate verification")
+    p.add_argument("--ca-file", help="CA bundle to verify the HEC certificate (like DSIEM_HEC_CA_FILE)")
     p.add_argument("--timeout", type=int, default=15)
     args = p.parse_args(argv)
 
     def body() -> int:
-        url = args.url or (resolve_secret(args, args.url_secret) if args.url_secret else None)
-        token = args.token or (resolve_secret(args, args.token_secret) if args.token_secret else None)
+        if args.insecure and args.ca_file:
+            raise common.UsageError("--insecure and --ca-file exclude each other")
+        url = args.url or (common.read_secret(args, args.url_secret) if args.url_secret else None)
+        token = common.resolve_token(args)
         if not url or not token:
-            raise common.UsageError("need --url or --url-secret and --token or --token-secret")
+            raise common.UsageError(
+                f"need --url or --url-secret, and a token: --token-secret, --token-stdin or ${common.TOKEN_ENV}"
+            )
         problem = check_hec_url(url, not args.insecure)
         if problem:
             raise common.UsageError(f"--url {problem}")
         http = session or requests.Session()
-        verify = not args.insecure
+        verify: bool | str = args.ca_file or not args.insecure
+        client = HecClient(url, token, args.timeout, verify=verify, session=session)
         base = url.rstrip("/")
         steps: list[dict[str, object]] = []
         ok = True
@@ -65,15 +61,11 @@ def main(argv: Sequence[str] | None = None, session: requests.Session | None = N
             }
             if args.index:
                 event["index"] = args.index
-            sent = http.post(
-                f"{base}/services/collector/event",
-                data=json.dumps(event),
-                headers={"Authorization": f"Splunk {token}", "Content-Type": "application/json"},
-                timeout=args.timeout,
-                verify=verify,
-            )
-            steps.append({"step": "event", "status": sent.status_code, "body": sent.text[:200]})
-            ok = ok and sent.status_code == 200
+            sent = client.post(encode_event(event))
+            if sent.status == 0:
+                raise common.ToolError(f"HEC not reachable: {sent.text}")
+            steps.append({"step": "event", "status": sent.status, "body": sent.text[:200]})
+            ok = ok and sent.status == 200
         except requests.RequestException as exc:
             raise common.ToolError(f"HEC not reachable: {exc}") from exc
         result = {"ok": ok, "steps": steps, "marker": marker}

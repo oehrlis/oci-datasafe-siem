@@ -44,11 +44,12 @@ def main(argv: Sequence[str] | None = None, store: common.ToolStore | None = Non
     p.add_argument("--resend", action="store_true", help="re-send to the HEC and move to rejected/resent/")
     p.add_argument("--dry-run", action="store_true", help="with --resend: show what would be sent")
     p.add_argument("--url", help="HEC base URL (with --resend)")
-    p.add_argument("--token", help="HEC token (with --resend)")
+    common.add_token_args(p)
     p.add_argument("--environment", help="environment label for the envelope (with --resend)")
     p.add_argument("--sourcetype", default="oci:datasafe:audit")
     p.add_argument("--index", default=None)
     p.add_argument("--insecure", action="store_true")
+    p.add_argument("--ca-file", help="CA bundle to verify the HEC certificate (with --resend)")
     args = p.parse_args(argv)
 
     def body() -> int:
@@ -61,9 +62,15 @@ def main(argv: Sequence[str] | None = None, store: common.ToolStore | None = Non
         sending = args.resend and not args.dry_run
         client = hec
         if sending and client is None:
-            if not (args.url and args.token and args.environment):
-                raise common.UsageError("--resend needs --url, --token and --environment")
-            client = HecClient(args.url, args.token, 30, verify=not args.insecure)
+            token = common.resolve_token(args)
+            if not (args.url and token and args.environment):
+                raise common.UsageError(
+                    "--resend needs --url, --environment and a token: "
+                    f"--token-secret, --token-stdin or ${common.TOKEN_ENV}"
+                )
+            if args.insecure and args.ca_file:
+                raise common.UsageError("--insecure and --ca-file exclude each other")
+            client = HecClient(args.url, token, 30, verify=args.ca_file or not args.insecure)
         if args.resend and not args.environment:
             raise common.UsageError("--resend needs --environment")
         used = store or common.object_store(args, args.bucket, args.namespace)

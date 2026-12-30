@@ -30,6 +30,16 @@ state-show --bucket bkt-zrh-lab-dsiem-state-01 --prefix dsiem/fwd/
 hec-smoke --url-secret <secret-ocid> --token-secret <secret-ocid>
 ```
 
+`hec-smoke` and `rejected-list --resend` never take the HEC token as a command-line argument (it would show in
+`ps` and the shell history). Give it as `--token-secret <secret-ocid>` (Vault), on stdin with `--token-stdin`, or
+in the environment variable `DSIEM_HEC_TOKEN`; both tools also accept `--ca-file` for a private CA:
+
+```bash
+op read "op://<vault>/<item>/token" | hec-smoke --url https://splunk.example.com:8088 --token-stdin --ca-file ca.pem
+rejected-list --bucket <bucket> --prefix dsiem/fwd/ --from 2026-12-01 --to 2026-12-02 \
+  --resend --environment <env> --url <hec-url> --token-secret <secret-ocid>
+```
+
 In Splunk: `sourcetype=oci:datasafe:forwarder` shows a heartbeat every five minutes with `lag_sec`, totals and
 task errors.
 
@@ -52,6 +62,9 @@ Stop the container instance first; `state-set` refuses while the state was writt
 state-set --bucket <bucket> --prefix dsiem/fwd/ --position=-6h --dry-run
 state-set --bucket <bucket> --prefix dsiem/fwd/ --position=-6h
 ```
+
+`state-set` refuses a position newer than now minus the settle delay (`--settle-sec`, default 180 s, the forwarder's
+`DSIEM_SETTLE_DELAY_SEC`): records of that range are not final yet and would never be read.
 
 If the forwarder still runs, its next write fails with 412 and it stops with exit code 4 - it never overwrites the
 new position.
