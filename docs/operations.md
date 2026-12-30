@@ -11,6 +11,10 @@ bin/tf-deploy --stack terraform/examples/forwarder --var-file terraform/examples
 Read the plan for `must be replaced` lines before applying; a new image digest replaces the container instance,
 which is expected (the state lives in the bucket).
 
+`tf-deploy` asks for the word `apply` on a terminal. Without a terminal it needs `--dry-run` or `--yes` and stops
+with exit code 2 otherwise; a declined confirmation ends with exit code 1 (not applied). The plan file is removed
+on every exit.
+
 ## Check that it runs
 
 ```bash

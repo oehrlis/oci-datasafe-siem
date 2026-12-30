@@ -1,10 +1,115 @@
-# gitleaks configuration: default rules plus a rule for real OCI resource
-# identifiers. Placeholders in docs and tests use "example" or <...>.
+# gitleaks configuration: default rules plus OCI and Oracle DB rules. The default
+# rules know no OCI pre-authenticated requests (PAR), no OCIDs, no API key
+# fingerprints and no Oracle passwords. Used by `make secrets`, the CI job
+# `secrets` and the pre-commit hook. Placeholders in docs and tests use
+# "example", <...>, ${VAR} or all-zero values and stay silent.
+
+title = "gitleaks default + OCI / Oracle DB"
+
 [extend]
 useDefault = true
 
+# OCI pre-authenticated request, short form .../p/<token>/ and long form
+# .../p/<token>/n/<namespace>/b/<bucket>/o/<object>, classic and dedicated endpoint.
+[[rules]]
+id = "oci-par-url"
+description = "OCI Object Storage pre-authenticated request (PAR) URL with token"
+regex = '''objectstorage\.[a-z0-9-]+\.(?:oraclecloud\.com|oci\.customer-oci\.com)/p/([A-Za-z0-9_-]{20,})/'''
+secretGroup = 1
+keywords = ["objectstorage"]
+
+[[rules.allowlists]]
+description = "placeholder tokens (xxxx, 0000, ...)"
+regexTarget = "match"
+regexes = ['''/p/(?:[xX]+|0+|[aA]+)/''']
+
+# Real OCIDs of any resource type: ocid1.<type>.<realm>.<region-or-empty>.<unique>.
 [[rules]]
 id = "oci-ocid"
 description = "OCI resource identifier"
-regex = '''ocid1\.[a-z0-9]+\.oc[0-9]\.[a-z0-9-]*\.[a-z0-9]{60}'''
+regex = '''ocid1\.[a-z0-9]+\.oc[0-9]+\.[a-z0-9-]*\.[a-z0-9]{40,}'''
+keywords = ["ocid1."]
 tags = ["oci"]
+
+[[rules.allowlists]]
+description = "placeholder OCIDs (aaaa..., xxxx..., 0000...)"
+regexTarget = "match"
+regexes = ['''\.[ax0]{40,}$''']
+
+# OCI API signing key fingerprint (MD5, 16 hex pairs) next to "fingerprint".
+[[rules]]
+id = "oci-api-key-fingerprint"
+description = "OCI API key fingerprint"
+regex = '''(?i)fingerprint["']?\s*[:=]\s*["']?([0-9a-f]{2}(?::[0-9a-f]{2}){15})'''
+secretGroup = 1
+keywords = ["fingerprint"]
+
+[[rules.allowlists]]
+description = "placeholder fingerprints (00:00:..., aa:aa:..., 12:34:...)"
+regexTarget = "secret"
+regexes = ['''^(?:00:){15}00$''', '''^(?:aa:){15}aa$''', '''^(?:xx:){15}xx$''', '''^12:34:56:78:''']
+
+# ------------------------------------------------------------------------------
+# Oracle DB passwords
+# ------------------------------------------------------------------------------
+
+[[allowlists]]
+description = "placeholder passwords in examples"
+targetRules = ["oracle-identified-by", "oracle-sqlplus-define-password", "oracle-connect-string-password", "url-embedded-credentials", "oracle-wallet-tool-password"]
+regexTarget = "secret"
+regexes = ['''(?i)^(?:[a-z_]*passw(?:or)?d[a-z_]*|my_?pass\w*|your_?pass\w*|test_?pass\w*|pass|secret|x+|\*+|redacted|changeme)$''']
+
+# CREATE/ALTER USER, CREATE DATABASE LINK ... IDENTIFIED BY <literal>.
+[[rules]]
+id = "oracle-identified-by"
+description = "Oracle password literal after IDENTIFIED BY"
+regex = '''(?i)\b(?:user|role|to)\s+(?:[^\s;]+\s+){1,2}identified\s+by\s+"?([^\s"';$&<:?(),`]{4,})"?'''
+secretGroup = 1
+keywords = ["identified"]
+
+[[rules.allowlists]]
+description = "IDENTIFIED BY VALUES/EXTERNALLY/GLOBALLY and placeholder words"
+regexTarget = "secret"
+regexes = ['''(?i)^(?:values|externally|external|globally|pwd)$''']
+
+# SQL*Plus substitution variable holding a password: define xxxpwd = '...'.
+[[rules]]
+id = "oracle-sqlplus-define-password"
+description = "SQL*Plus DEFINE of a password variable"
+regex = '''(?i)^\s*def(?:ine)?\s+\w*(?:pwd|passw(?:or)?d|pass)\w*\s*=\s*['"]?([^'"\s&<$]{4,})'''
+secretGroup = 1
+keywords = ["def"]
+
+# user/password@connect on the command line or in SQL*Plus/RMAN CONNECT.
+[[rules]]
+id = "oracle-connect-string-password"
+description = "Oracle user/password@connect string"
+regex = '''(?i)\b(?:sqlplus|rman|expdp|impdp|dgmgrl|sqlldr|exp|imp|connect|conn|target|catalog|auxiliary|userid)(?:\s+-[a-z]+)*\s*=?\s*['"]?[a-z][a-z0-9_#$]*/"?([^\s"'@/]{3,})"?@'''
+secretGroup = 1
+keywords = ["sqlplus", "rman", "expdp", "impdp", "dgmgrl", "sqlldr", "connect", "conn", "target", "catalog", "auxiliary", "userid"]
+
+[[rules.allowlists]]
+description = "variables, substitution, placeholders"
+regexTarget = "secret"
+regexes = ['''^(?:\$|&|<|:)''', '''(?i)^(?:pwd|mypass)$''']
+
+# Credentials in a URL (scheme://user:password@host), e.g. a HEC URL with basic auth.
+[[rules]]
+id = "url-embedded-credentials"
+description = "Password embedded in a URL (scheme://user:password@host)"
+regex = '''\b[a-z][a-z0-9+.-]{1,15}://[^:/@\s]+:([^@/\s]{3,})@[a-z0-9.-]+'''
+secretGroup = 1
+keywords = ["://"]
+
+[[rules.allowlists]]
+description = "variables, placeholders, masked values"
+regexTarget = "secret"
+regexes = ['''^(?:\$|<|%|\{)''', '''(?i)^(?:passwd|pwd|token)$''']
+
+# mkstore -createCredential <alias> <user> <password> and orapwd password=<literal>.
+[[rules]]
+id = "oracle-wallet-tool-password"
+description = "Password literal passed to mkstore or orapwd"
+regex = '''(?i)(?:-create(?:Credential|Entry)\s+\S+\s+\S+|\borapwd\b.*\bpassword)\s*[= ]\s*"?([^\s"$<&]{4,})"?'''
+secretGroup = 1
+keywords = ["mkstore", "createcredential", "createentry", "orapwd"]
