@@ -88,6 +88,15 @@ def test_ac4_reject_field_poisons_whole_request(make_sink):
     assert len(lines(sink)) == 2
 
 
+def test_partial_reject_stores_the_prefix_then_answers_400(make_sink):
+    sink = make_sink(reject_field=("id", "X"), partial_reject=True)
+    status, body = post(sink, events("a", "b", "X", "c"))
+    assert status == 400 and body["invalid-event-number"] == 2
+    assert [e["event"]["id"] for e in lines(sink)] == ["a", "b"]
+    assert sink.state.stats()["rejected_requests"] == {"400": 1}
+    assert parse_args(["--token", TOKEN, "--partial-reject"]).partial_reject is True
+
+
 def test_ac5_body_above_max_bytes_gets_413(make_sink):
     sink = make_sink(max_bytes=100)
     status, body = post(sink, events(*[str(i) for i in range(20)]))

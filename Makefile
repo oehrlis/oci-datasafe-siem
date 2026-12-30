@@ -4,11 +4,12 @@
 # Name.......: Makefile
 # Author.....: Stefan Oehrli (oes) stefan.oehrli@oradba.ch
 # Editor.....: Stefan Oehrli
-# Date.......: 18.12.2026
-# Version....: v0.1.0
+# Date.......: 2026.12.30
+# Version....: v0.2.0
 # Purpose....: Lint, test and build of the Data Safe audit forwarder, the HEC
 #              test sink, the Terraform module and the helper tools
-# Notes......: Config via .env (overrides). Use 'make help' for targets.
+# Notes......: Config via .env (overrides). Tool versions: tools.versions.
+#              Use 'make help' for targets.
 # Reference..: https://github.com/oehrlis/oci-datasafe-siem
 # License....: Apache License Version 2.0, January 2004 as shown
 #              at http://www.apache.org/licenses/
@@ -43,13 +44,15 @@ TF_EXAMPLES := terraform/examples/forwarder terraform/examples/alerts
 SINK_DIR    := tools/hec-sink
 ALERT_FN    := functions/alert-forwarder
 
+# Tool versions: one list for local runs and CI
+include tools.versions
 -include .env
 
 # -- Images --------------------------------------------------------------------
 IMAGE      ?= dsiem-forwarder
 SINK_IMAGE ?= dsiem-hec-sink
 ALERT_IMAGE ?= dsiem-alert-forwarder
-TFLINT_IMAGE := ghcr.io/terraform-linters/tflint:v0.66.0
+TFLINT_IMAGE := ghcr.io/terraform-linters/tflint:v$(TFLINT_VERSION)
 
 # -- Tool detection ------------------------------------------------------------
 VENV         := .venv
@@ -64,6 +67,7 @@ TERRAFORM    := $(shell PATH="$(PATH)" command -v terraform 2>/dev/null)
 TFLINT       := $(shell PATH="$(PATH)" command -v tflint 2>/dev/null)
 HADOLINT     := $(shell PATH="$(PATH)" command -v hadolint 2>/dev/null)
 GITLEAKS     := $(shell PATH="$(PATH)" command -v gitleaks 2>/dev/null)
+BANDIT       := $(shell PATH="$(PATH)" command -v bandit 2>/dev/null)
 DOCKER       := $(shell PATH="$(PATH)" command -v docker 2>/dev/null || \
                          PATH="$(PATH)" command -v podman 2>/dev/null)
 
@@ -90,16 +94,24 @@ help: ## Show available targets
 # Environment
 # ==============================================================================
 
-.PHONY: venv
+.PHONY: venv lock
 venv: ## Create .venv with runtime and development dependencies
 ifdef UV
-	$(Q)$(UV) venv --python 3.12 $(VENV)
-	$(Q)$(UV) pip install --python $(VENV)/bin/python -r requirements.txt -c constraints.txt pytest ruff
+	$(Q)$(UV) venv --python $(PYTHON_VERSION) $(VENV)
+	$(Q)$(UV) pip install --python $(VENV)/bin/python -r requirements.txt -c constraints.txt pytest==$(PYTEST_VERSION) ruff==$(RUFF_VERSION)
 else
 	$(Q)python3 -m venv $(VENV)
-	$(Q)$(VENV)/bin/pip install -r requirements.txt -c constraints.txt pytest ruff
+	$(Q)$(VENV)/bin/pip install -r requirements.txt -c constraints.txt pytest==$(PYTEST_VERSION) ruff==$(RUFF_VERSION)
 endif
-	@echo "OK: $(VENV) ready"
+	@echo "OK: $(VENV) ready (development and CI installs are version-pinned, not hash-pinned)"
+
+lock: ## Regenerate the hashed requirements locks of the forwarder and function images (needs uv)
+	@[ -n "$(UV)" ] || { echo "ERROR: uv not found" >&2; exit 1; }
+	$(Q)$(UV) pip compile requirements.txt -c constraints.txt --universal --python-version 3.12 \
+		--generate-hashes --no-build --no-annotate -o requirements.lock
+	$(Q)cd $(ALERT_FN) && $(UV) pip compile constraints.txt --no-deps --universal --python-version 3.11 \
+		--generate-hashes --no-build --no-annotate -o requirements.lock
+	@echo "OK: requirements.lock files refreshed"
 
 # ==============================================================================
 # Lint
@@ -143,13 +155,17 @@ lint-container: ## hadolint on all image definitions
 	@[ -n "$(HADOLINT)" ] || { echo "ERROR: hadolint not found" >&2; exit 1; }
 	$(Q)$(HADOLINT) Containerfile $(SINK_DIR)/Containerfile $(ALERT_FN)/Dockerfile
 
-check-version: ## VERSION, package version and CHANGELOG agree
+check-version: ## VERSION, package version, CHANGELOG and file headers agree
 	$(Q)grep -q '^__version__ = "$(VERSION)"$$' src/dsiem_forwarder/__init__.py || \
 		{ echo "ERROR: src/dsiem_forwarder/__init__.py does not carry $(VERSION)" >&2; exit 1; }
 	$(Q)grep -q '^version = "$(VERSION)"$$' pyproject.toml || \
 		{ echo "ERROR: pyproject.toml does not carry $(VERSION)" >&2; exit 1; }
 	$(Q)grep -q '^## \[$(VERSION)\]' CHANGELOG.md || \
 		{ echo "ERROR: CHANGELOG.md has no section for $(VERSION)" >&2; exit 1; }
+	$(Q)for f in Makefile $(BIN_DIR)/* Containerfile $(SINK_DIR)/Containerfile $(SINK_DIR)/hecsink.py \
+		.github/workflows/ci.yml tools.versions splunk/default/props.conf; do \
+		grep -Eq '^# Version\.+: v?$(VERSION)$$' $$f || { echo "ERROR: header of $$f does not carry $(VERSION)" >&2; exit 1; }; \
+	done
 	@echo "OK: version $(VERSION)"
 
 # ==============================================================================
@@ -196,11 +212,30 @@ build-sink: ## Build the HEC sink image
 # Security
 # ==============================================================================
 
-.PHONY: secrets
+.PHONY: secrets scan scan-python scan-terraform
 secrets: ## gitleaks on the working tree and on the git history of all refs
 	@[ -n "$(GITLEAKS)" ] || { echo "ERROR: gitleaks not found" >&2; exit 1; }
 	$(Q)$(GITLEAKS) dir --no-banner --redact . --config .gitleaks.toml
 	$(Q)$(GITLEAKS) git --no-banner --redact --config .gitleaks.toml --log-opts=--all .
+
+scan: scan-python scan-terraform ## Static security scans: bandit and trivy config
+
+# Excluded: the sink's tests open urls on the loopback sink they start themselves (bandit B310).
+# Low severity findings stay below the gate (-ll): asserts in the forwarder, the random jitter in hec.py,
+# and the name of the token environment variable (B105 false positive).
+scan-python: ## bandit (medium and higher) on src, functions, tools
+ifdef BANDIT
+	@$(BANDIT) --version | grep -q 'bandit $(BANDIT_VERSION)$$' || { echo "ERROR: bandit $(BANDIT_VERSION) needed (tools.versions)" >&2; exit 1; }
+	$(Q)$(BANDIT) -q -r src functions tools -ll -x $(SINK_DIR)/tests
+else ifdef UV
+	$(Q)$(UV) tool run bandit@$(BANDIT_VERSION) -q -r src functions tools -ll -x $(SINK_DIR)/tests
+else
+	@echo "ERROR: neither bandit nor uv found" >&2; exit 1
+endif
+
+scan-terraform: ## trivy config on the Terraform modules (pinned image; modules are scanned through the examples)
+	@[ -n "$(DOCKER)" ] || { echo "ERROR: docker or podman not found" >&2; exit 1; }
+	$(Q)$(DOCKER) run --rm -v "$(CURDIR)/terraform:/work:ro" $(TRIVY_IMAGE) config --quiet --severity HIGH,CRITICAL --exit-code 1 /work
 
 # ==============================================================================
 # Cleanup and info

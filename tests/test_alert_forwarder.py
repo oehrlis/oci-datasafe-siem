@@ -438,4 +438,4 @@ def test_function_requirements_are_pinned_in_its_closure_without_test_tooling() 
     assert {name: closure.get(name) for name in direct} == direct
     assert TEST_TOOLING.isdisjoint(closure), sorted(TEST_TOOLING & closure.keys())
     dockerfile = (FUNC.parent / "Dockerfile").read_text()
-    assert "--no-deps -r constraints.txt" in dockerfile
+    assert "--no-deps" in dockerfile and "--require-hashes -r requirements.lock" in dockerfile

@@ -12,9 +12,11 @@
 #   1. refresh the root constraints.txt (the forwarder image)
 #   2. copy every version of a package listed in both files from the root file
 #      to this one, adjust fdk and its runtime dependencies here
-#   3. make build-alert (the import check in the Dockerfile must pass)
-#   4. make test: tests/test_alert_forwarder.py fails when a shared package
-#      differs between the two files or a direct requirement is not pinned here
+#   3. make lock: requirements.lock becomes this closure with hashes (--no-deps)
+#   4. make build-alert (the import check in the Dockerfile must pass)
+#   5. make test: tests/test_alert_forwarder.py fails when a shared package
+#      differs between the two files or a direct requirement is not pinned here;
+#      tests/test_consistency.py fails when the lock is not exactly this closure
 # ------------------------------------------------------------------------------
 
 aiohappyeyeballs==2.7.1

@@ -1,5 +1,6 @@
-# Direct dependencies only. The image installs the runtime closure from
-# constraints.txt with --no-deps; refresh both together (see constraints.txt).
+# Direct dependencies only. The image installs the runtime closure of
+# constraints.txt from requirements.lock (hashed, --no-deps); refresh all three
+# together (see constraints.txt).
 -c constraints.txt
 
 fdk==0.1.122

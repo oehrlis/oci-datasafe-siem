@@ -140,6 +140,31 @@ def harness(sink):
     return build
 
 
+class ListHandler(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+    def messages(self, level: int = logging.DEBUG) -> list[str]:
+        return [r.getMessage() for r in self.records if r.levelno >= level]
+
+    def find(self, fragment: str) -> list[logging.LogRecord]:
+        return [r for r in self.records if fragment in r.getMessage()]
+
+
+@pytest.fixture
+def logs():
+    handler = ListHandler()
+    logger = logging.getLogger("dsiem")
+    logger.addHandler(handler)
+    logger.setLevel(logging.DEBUG)
+    yield handler
+    logger.removeHandler(handler)
+
+
 @pytest.fixture(autouse=True)
 def quiet_logger():
     logger = logging.getLogger("dsiem")

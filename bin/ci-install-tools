@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# ------------------------------------------------------------------------------
+# OraDBA - Oracle Database Infrastructure and Security, 5630 Muri, Switzerland
+# ------------------------------------------------------------------------------
+# Name.......: ci-install-tools
+# Author.....: Stefan Oehrli (oes) stefan.oehrli@oradba.ch
+# Editor.....: Stefan Oehrli
+# Date.......: 2026.12.30
+# Version....: v0.2.0
+# Purpose....: Install the CI lint and scan binaries (shellcheck, shfmt, hadolint,
+#              gitleaks) at the versions of tools.versions, each verified against
+#              its pinned sha256 before it is installed
+# Notes......: linux amd64 only (the CI runner). Exit codes: 0 ok, 2 usage,
+#              3 runtime error (download, checksum or platform).
+# Reference..: tools.versions, .github/workflows/ci.yml
+# License....: Apache License Version 2.0, January 2004 as shown
+#              at http://www.apache.org/licenses/
+# ------------------------------------------------------------------------------
+set -euo pipefail
+
+# - Default Values -------------------------------------------------------------
+SCRIPT_NAME="$(basename "${BASH_SOURCE[0]}")"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BIN_DIR="${HOME}/.local/bin"
+WORK_DIR="" # global, so the EXIT trap still sees it after main has returned
+# - EOF Default Values ---------------------------------------------------------
+
+# ------------------------------------------------------------------------------
+# Function...: usage
+# Purpose....: Print usage and exit with the given code; stderr on error
+# Parameters.: $1 - exit code
+# ------------------------------------------------------------------------------
+usage() {
+    local code="${1:-0}" fd=1
+    [[ "${code}" -eq 0 ]] || fd=2
+    cat >&"${fd}" <<EOF
+Usage: ${SCRIPT_NAME} [--bin-dir <dir>]
+
+  --bin-dir <dir>  Install directory (default: ${BIN_DIR})
+  -h, --help       Show this help
+EOF
+    exit "${code}"
+}
+
+# ------------------------------------------------------------------------------
+# Function...: die
+# Purpose....: Print an error and exit
+# Parameters.: $1 - exit code, $2 - message
+# ------------------------------------------------------------------------------
+die() {
+    echo "ERROR: $2" >&2
+    exit "$1"
+}
+
+# ------------------------------------------------------------------------------
+# Function...: cleanup
+# Purpose....: Remove the download directory on exit
+# Parameters.: none
+# ------------------------------------------------------------------------------
+cleanup() {
+    if [[ -n "${WORK_DIR}" ]]; then
+        rm -rf "${WORK_DIR}"
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# Function...: fetch
+# Purpose....: Download a release asset and verify its sha256
+# Parameters.: $1 - url, $2 - expected sha256, $3 - file name in the work directory
+# ------------------------------------------------------------------------------
+fetch() {
+    local url="$1" sha="$2" name="$3"
+    curl -sSfL --retry 3 -o "${WORK_DIR}/${name}" "${url}" || die 3 "download failed: ${url}"
+    (cd "${WORK_DIR}" && echo "${sha}  ${name}" | sha256sum -c --quiet -) ||
+        die 3 "sha256 mismatch for ${name} (${url})"
+    echo "INFO: verified ${name}"
+}
+
+# ------------------------------------------------------------------------------
+# Function...: main
+# Purpose....: Parse options, download, verify and install
+# Parameters.: all script arguments
+# ------------------------------------------------------------------------------
+main() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --bin-dir)
+                [[ $# -ge 2 ]] || die 2 "--bin-dir needs a value"
+                BIN_DIR="$2"; shift 2
+                ;;
+            -h | --help) usage 0 ;;
+            *)
+                echo "ERROR: unknown option: $1" >&2
+                usage 2
+                ;;
+        esac
+    done
+    [[ "$(uname -s)-$(uname -m)" == "Linux-x86_64" ]] || die 3 "linux x86_64 only, found $(uname -s)-$(uname -m)"
+    command -v sha256sum >/dev/null 2>&1 || die 3 "sha256sum not found in PATH"
+    # shellcheck source=/dev/null
+    . "${REPO_ROOT}/tools.versions"
+    WORK_DIR="$(mktemp -d -t dsiem-tools.XXXXXX)"
+    trap cleanup EXIT
+    mkdir -p "${BIN_DIR}"
+
+    fetch "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.gz" \
+        "${SHELLCHECK_SHA256}" shellcheck.tar.gz
+    tar -xzf "${WORK_DIR}/shellcheck.tar.gz" -C "${WORK_DIR}" "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
+    install -m 0755 "${WORK_DIR}/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" "${BIN_DIR}/shellcheck"
+
+    fetch "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_amd64" \
+        "${SHFMT_SHA256}" shfmt
+    install -m 0755 "${WORK_DIR}/shfmt" "${BIN_DIR}/shfmt"
+
+    fetch "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-x86_64" \
+        "${HADOLINT_SHA256}" hadolint
+    install -m 0755 "${WORK_DIR}/hadolint" "${BIN_DIR}/hadolint"
+
+    fetch "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+        "${GITLEAKS_SHA256}" gitleaks.tar.gz
+    tar -xzf "${WORK_DIR}/gitleaks.tar.gz" -C "${WORK_DIR}" gitleaks
+    install -m 0755 "${WORK_DIR}/gitleaks" "${BIN_DIR}/gitleaks"
+    echo "OK: installed shellcheck ${SHELLCHECK_VERSION}, shfmt ${SHFMT_VERSION}, hadolint ${HADOLINT_VERSION}, gitleaks ${GITLEAKS_VERSION} to ${BIN_DIR}"
+}
+
+main "$@"
+# --- EOF ----------------------------------------------------------------------

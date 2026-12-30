@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 
 def parse_ts(value: str) -> datetime:
@@ -73,6 +73,3 @@ class Clock:
                 return stop.is_set()
             if stop.wait(min(1.0, remaining)):
                 return True
-
-
-ONE_DAY = timedelta(days=1)

@@ -1,7 +1,8 @@
 """Process entry point: ``python -m dsiem_forwarder``.
 
 Exit codes: 0 orderly shutdown, 1 unhandled error, 2 configuration or start-up
-error, 3 HEC token rejected, 4 state write conflict.
+error, 3 HEC refuses delivery (token rejected, or a whole batch or a series of
+records rejected; the position is not moved), 4 state write conflict.
 """
 
 from __future__ import annotations
@@ -15,9 +16,9 @@ from typing import IO
 
 from .cloud import ApiError, CloudServices
 from .forwarder import Forwarder, StartupError
-from .hec import HecAuthError, HecClient
-from .jsonlog import LogShipper, attach_shipper, setup_logging
-from .settings import ConfigError, Settings, check_hec_url, load_settings
+from .hec import HecAuthError, HecClient, HecRejectSeries
+from .jsonlog import LOGGER_NAME, LogShipper, attach_shipper, setup_logging
+from .settings import ConfigError, Settings, check_hec_url, load_settings, log_level_from
 from .state import StateConflict
 from .timefmt import Clock, StopSignal
 
@@ -25,6 +26,7 @@ EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_CONFIG = 2
 EXIT_HEC_AUTH = 3
+EXIT_HEC_REJECTED = 3  # same operator action as a rejected token: the HEC side needs a fix
 EXIT_STATE_CONFLICT = 4
 
 log = logging.getLogger("dsiem.main")
@@ -81,8 +83,7 @@ def main(
 ) -> int:
     env = os.environ if env is None else env
     worker = (env.get("DSIEM_WORKER_NAME") or "worker-01").strip() or "worker-01"
-    level = (env.get("DSIEM_LOG_LEVEL") or "INFO").strip().upper()
-    formatter = setup_logging(worker, level if level in ("DEBUG", "INFO", "WARNING", "ERROR") else "INFO", stream)
+    formatter = setup_logging(worker, log_level_from(env), stream)
     formatter.add_secret(env.get("DSIEM_HEC_TOKEN", "").strip())
 
     try:
@@ -90,6 +91,7 @@ def main(
     except ConfigError as exc:
         log.error("configuration invalid", extra={"problems": exc.problems})
         return EXIT_CONFIG
+    logging.getLogger(LOGGER_NAME).setLevel(settings.log_level)
 
     stop = stop or StopSignal()
     if handle_signals:
@@ -117,6 +119,13 @@ def main(
     except HecAuthError as exc:
         log.error("HEC rejected the token; stopping", extra={"error": str(exc)})
         return EXIT_HEC_AUTH
+    except HecRejectSeries as exc:
+        log.error(
+            "HEC rejects a series of records (index, endpoint or HEC configuration); stopping without moving the "
+            "position",
+            extra={"error": str(exc)},
+        )
+        return EXIT_HEC_REJECTED
     except StateConflict as exc:
         log.error("state write conflict; another instance owns this state object", extra={"error": str(exc)})
         return EXIT_STATE_CONFLICT

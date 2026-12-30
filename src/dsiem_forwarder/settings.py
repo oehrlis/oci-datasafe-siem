@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import urlparse
 
+from .envelope import hec_source
 from .timefmt import parse_ts
 
 PREFIX = "DSIEM_"
@@ -22,7 +23,16 @@ FALSE_WORDS = {"false", "no", "0"}
 LABEL_PATTERN = re.compile(r"^[a-z][a-z0-9-]{1,15}$")
 METRIC_NS_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 PARTITION_MODES = ("all", "targets", "tag", "untagged")
+# Single source for DSIEM_LOG_LEVEL: __main__ reads it before the settings exist, to log configuration errors.
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+DEFAULT_LOG_LEVEL = "INFO"
+
+
+def log_level_from(env: Mapping[str, str]) -> str:
+    """``DSIEM_LOG_LEVEL`` for the early logger set-up; an invalid value falls back to the default here and is
+    reported by ``load_settings``."""
+    level = (env.get(PREFIX + "LOG_LEVEL") or DEFAULT_LOG_LEVEL).strip().upper()
+    return level if level in LOG_LEVELS else DEFAULT_LOG_LEVEL
 
 
 class ConfigError(Exception):
@@ -36,7 +46,6 @@ class ConfigError(Exception):
 @dataclass(frozen=True)
 class Settings:
     environment: str
-    environment_allowed: tuple[str, ...]
     worker_name: str
     stack_name: str
     source_compartment: str
@@ -72,6 +81,7 @@ class Settings:
     hec_batch_max_bytes: int
     hec_timeout_sec: int
     hec_retry_max_sec: int
+    hec_reject_stop: int
     hec_tls_verify: bool
     hec_ca_file: str | None
     heartbeat_sec: int
@@ -83,6 +93,7 @@ class Settings:
     recount_min_age_sec: int
     recount_max_pages: int
     recount_keep: int
+    recount_windows: int
     trail_check_sec: int
     trail_check_compartment: str
     trail_env_map: dict[str, str]
@@ -93,7 +104,7 @@ class Settings:
     @property
     def source(self) -> str:
         """HEC ``source`` value for every event of this forwarder."""
-        return f"oci:datasafe:{self.environment}"
+        return hec_source(self.environment)
 
 
 class _Reader:
@@ -229,7 +240,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
             f"{PREFIX}METRICS_NAMESPACE={metrics_namespace!r} must use letters, digits, underscore and not start "
             "with 'oci_'"
         )
-    log_level = (r.text("LOG_LEVEL", "INFO") or "INFO").upper()
+    log_level = (r.text("LOG_LEVEL", DEFAULT_LOG_LEVEL) or DEFAULT_LOG_LEVEL).upper()
     if log_level not in LOG_LEVELS:
         r.problems.append(f"{PREFIX}LOG_LEVEL={log_level!r} is not one of {','.join(LOG_LEVELS)}")
 
@@ -248,7 +259,6 @@ def load_settings(env: Mapping[str, str]) -> Settings:
 
     settings = Settings(
         environment=environment,
-        environment_allowed=allowed,
         worker_name=worker_name,
         stack_name=stack_name,
         source_compartment=source_compartment,
@@ -284,6 +294,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         hec_batch_max_bytes=r.integer("HEC_BATCH_MAX_BYTES", 524288, 4096, 10485760),
         hec_timeout_sec=r.integer("HEC_TIMEOUT_SEC", 30, 1, 300),
         hec_retry_max_sec=r.integer("HEC_RETRY_MAX_SEC", 120, 1, 3600),
+        hec_reject_stop=r.integer("HEC_REJECT_STOP", 50, 1, 100000),
         hec_tls_verify=tls_verify,
         hec_ca_file=r.text("HEC_CA_FILE"),
         heartbeat_sec=r.integer("HEARTBEAT_SEC", 300, 30, 3600),
@@ -295,6 +306,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         recount_min_age_sec=r.integer("RECOUNT_MIN_AGE_SEC", 3600, 0, 2592000),
         recount_max_pages=r.integer("RECOUNT_MAX_PAGES", 25, 1, 10000),
         recount_keep=r.integer("RECOUNT_KEEP", 200, 1, 10000),
+        recount_windows=r.integer("RECOUNT_WINDOWS", 1, 1, 100),
         trail_check_sec=r.integer("TRAIL_CHECK_SEC", 86400, 0, 2592000),
         trail_check_compartment=r.ocid("TRAIL_CHECK_COMPARTMENT_OCID", source_compartment) or "",
         trail_env_map=env_map,

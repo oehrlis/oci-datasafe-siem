@@ -30,4 +30,14 @@ make lint test build
 make secrets
 ```
 
-Update `CHANGELOG.md` under `[Unreleased]`.
+`make scan` runs the static security scans (bandit on the Python code, trivy config on the Terraform modules in a
+pinned container image). Update `CHANGELOG.md` under `[Unreleased]`.
+
+## Tool versions and locks
+
+- `tools.versions` is the one list of tool versions for `make` and CI; change a version there, not in the workflow.
+  The sha256 of the CI binaries sits next to it, taken from the release's published checksums.
+- The runtime images install from `requirements.lock` (and `functions/alert-forwarder/requirements.lock`) with
+  `--require-hashes`. After changing `requirements.txt` or `constraints.txt` run `make lock` (needs `uv`) and commit
+  the result. Development and CI installs are version-pinned, not hash-pinned.
+- GitHub Actions are pinned to commit SHAs with the tag as a comment; Dependabot proposes the updates weekly.

@@ -63,7 +63,7 @@ use the HEC sink in-process, so every acceptance criterion except the lab run is
 | 0 | Orderly shutdown (SIGTERM, SIGINT) |
 | 1 | Unhandled error |
 | 2 | Configuration or start-up error |
-| 3 | HEC rejected the token |
+| 3 | HEC refuses delivery: token rejected, or a whole batch or `DSIEM_HEC_REJECT_STOP` records in a row rejected (position kept) |
 | 4 | State write conflict |
 
 The container instance restarts the process (`restart policy ALWAYS`); exit codes 2-4 need an operator.
