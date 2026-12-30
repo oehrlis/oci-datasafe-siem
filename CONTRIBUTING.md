@@ -14,6 +14,14 @@ Thanks for your interest. Issues and pull requests are welcome.
 - Terraform: display names follow `{resource}-{region}-{env}-{stack}-{component}-{instance}`.
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat(worker): ...`).
 
+## Prerequisites
+
+`make lint test build secrets scan` needs Python 3.12, Terraform, tflint (or docker/podman), shellcheck, shfmt,
+markdownlint, hadolint, gitleaks, docker or podman, and uv for `make lock`. The table in
+[README.md](README.md#prerequisites) says which target needs which tool; the versions are in
+[tools.versions](tools.versions). `make test` runs `terraform test` against a mocked provider: no cloud account,
+but Terraform must be installed.
+
 ## Secret scan before every commit
 
 The repository is public: a credential in a pushed commit stays readable in every clone and fork. Install the
@@ -34,6 +42,28 @@ make secrets
 
 `make scan` runs the static security scans (bandit on the Python code, trivy config on the Terraform modules in a
 pinned container image). Update `CHANGELOG.md` under `[Unreleased]`.
+
+## Release
+
+Releases are cut by the maintainer from `main`:
+
+1. Bump the version everywhere `make check-version` looks: `VERSION`, `version` in `pyproject.toml`,
+   `__version__` in `src/dsiem_forwarder/__init__.py`, and the `# Version....:` header line of `Makefile`, every file
+   in `bin/`, `Containerfile`, `tools/hec-sink/Containerfile`, `tools/hec-sink/hecsink.py`,
+   `.github/workflows/ci.yml`, `tools.versions` and `splunk/default/props.conf`.
+2. Turn `[Unreleased]` in `CHANGELOG.md` into `## [X.Y.Z] - YYYY-MM-DD` and open a new empty `[Unreleased]`.
+3. Run `make check-version`, then `make lint test build secrets scan`.
+4. Open a release pull request; merge it once CI is green.
+5. Tag the merge commit and push the tag explicitly - a plain `git push` does not push tags:
+
+   ```bash
+   git tag -a vX.Y.Z -m "vX.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+6. Build and push the images from the tagged commit: `bin/image-build --registry <region>.ocir.io/<namespace> --sink`
+   (the tag comes from `VERSION`); note the digests for the Terraform variables.
+7. Create the GitHub release for the tag with the `CHANGELOG.md` section as release notes.
 
 ## Tool versions and locks
 

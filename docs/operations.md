@@ -38,10 +38,44 @@ names the checks it skips (docker, buildx, registry login).
 - **Outputs.** `forwarder_environment` is a sensitive output (`extra_env` is free-form); read it with
   `terraform output -json forwarder_environment`.
 
+## Operator tools
+
+`state-show`, `state-set`, `rejected-list`, `recount`, `hec-smoke`, `sink-compare` and `trail-report` run on an
+operator workstation, not in the forwarder container (its image holds the forwarder only). `make venv` installs
+them into `.venv/bin`; activate the venv (`. .venv/bin/activate`) or call them with that path.
+
+**Authentication.** The tools do not read the forwarder's `DSIEM_OCI_*` variables; every tool takes the same
+options:
+
+| Option | Default | Use |
+| --- | --- | --- |
+| `--auth config` | yes | OCI config file `--config-file` (default `~/.oci/config`), profile `--profile` (default `DEFAULT`) |
+| `--auth instance` | - | Instance principal, when the tools run on a compute instance |
+| `--auth resource` | - | Resource principal, in an OCI runtime that provides one |
+| `--region` | from the profile or signer | Overrides the region |
+
+The identity needs read access to the state bucket for `state-show`, `rejected-list` and `recount`, object write
+for `state-set`, object write and delete for `rejected-list --resend` (it moves resent records below
+`<prefix>rejected/resent/`), read access to Data Safe audit events for `recount`, and to Data Safe audit trails for
+`trail-report`.
+
+**Placeholders** in the commands below:
+
+| Placeholder | Value | Where to find it |
+| --- | --- | --- |
+| `<bucket>` | State bucket, `bkt-<region>-<env>-dsiem-state-01` | Output `forwarder.state_bucket.name` of the example root |
+| `<key>` | Key of the forwarder in the module's `forwarders` map, also `DSIEM_WORKER_NAME` | Your `terraform.tfvars` |
+| `dsiem/<key>/` | State prefix the module sets (`DSIEM_STATE_PREFIX`) | Output `forwarder_environment` |
+| `<container-instance-ocid>` | Container instance of that forwarder | Output `forwarder.container_instance_ids` |
+| `<secret-ocid>` | Vault secret with the HEC URL or token | `hec_url_secret_ocid`, `hec_token_secret_ocid` in your variables |
+| `<compartment-ocid>` | Source compartment (`DSIEM_SOURCE_COMPARTMENT_OCID`) | Your `terraform.tfvars` |
+
+The namespace is looked up when `--namespace` is omitted.
+
 ## Check that it runs
 
 ```bash
-state-show --bucket bkt-zrh-lab-dsiem-state-01 --prefix dsiem/fwd/
+state-show --bucket <bucket> --prefix dsiem/<key>/
 hec-smoke --url-secret <secret-ocid> --token-secret <secret-ocid>
 ```
 
@@ -51,7 +85,7 @@ in the environment variable `DSIEM_HEC_TOKEN`; both tools also accept `--ca-file
 
 ```bash
 op read "op://<vault>/<item>/token" | hec-smoke --url https://splunk.example.com:8088 --token-stdin --ca-file ca.pem
-rejected-list --bucket <bucket> --prefix dsiem/fwd/ --from 2026-12-01 --to 2026-12-02 \
+rejected-list --bucket <bucket> --prefix dsiem/<key>/ --from 2026-12-01 --to 2026-12-02 \
   --resend --environment <env> --url <hec-url> --token-secret <secret-ocid>
 ```
 
@@ -62,7 +96,7 @@ task errors.
 
 | Alarm | Meaning | Action |
 | --- | --- | --- |
-| `alive` | No heartbeat metric for 15 minutes | Container instance state and log; exit code 2, 3 or 4 needs a fix, not a restart. Exit code 3 with "rejects a series of records": check HEC index, endpoint and HEC state, then restart; the position was kept |
+| `alive` | No heartbeat metric for 15 minutes | Container instance state and log; exit code 2, 3 or 4 needs a fix, not a restart ([forwarder exit codes](configuration.md#exit-codes-of-the-forwarder)). Exit code 3 with "rejects a series of records": check HEC index, endpoint and HEC state, then restart; the position was kept |
 | `lag` | Position falls behind the horizon | See "Tuning" in [configuration.md](configuration.md) |
 | `errors` | Task errors (dimension `task`) | Forwarder log; `pass` errors repeat the window automatically |
 | `late` | Recount found late records | Raise the settle delay; rewind the affected range with `state-set` |
@@ -71,11 +105,15 @@ task errors.
 
 ## Rewind or skip
 
-Stop the container instance first; `state-set` refuses while the state was written less than 15 minutes ago.
+Stop the container instance first (the forwarder finishes the request in flight on SIGTERM and does not commit a
+partial window), wait until the state is 15 minutes old - `state-set` refuses while it was written more recently -
+then move the position and start the instance again:
 
 ```bash
-state-set --bucket <bucket> --prefix dsiem/fwd/ --position=-6h --dry-run
-state-set --bucket <bucket> --prefix dsiem/fwd/ --position=-6h
+oci container-instances container-instance stop --container-instance-id <container-instance-ocid>
+state-set --bucket <bucket> --prefix dsiem/<key>/ --position=-6h --dry-run
+state-set --bucket <bucket> --prefix dsiem/<key>/ --position=-6h
+oci container-instances container-instance start --container-instance-id <container-instance-ocid>
 ```
 
 `state-set` refuses a position newer than now minus the settle delay (`--settle-sec`, default 180 s, the forwarder's
@@ -87,7 +125,7 @@ new position.
 ## Completeness check
 
 ```bash
-recount --compartment <compartment-ocid> --from=-24h --to=-1h --bucket <bucket> --prefix dsiem/fwd/
+recount --compartment <compartment-ocid> --from=-24h --to=-1h --bucket <bucket> --prefix dsiem/<key>/
 recount --compartment <compartment-ocid> --from 2026-12-01T00:00:00Z --to 2026-12-02T00:00:00Z --jsonl events.jsonl
 ```
 
@@ -105,7 +143,10 @@ sink-compare old.jsonl new.jsonl --out-md report.md --out-json report.json
 Exit code 0: identical sets of record ids. The report lists ids only on one side, duplicates per side, per-target
 counts and field differences.
 
-## Exit codes of the tools
+## Exit codes of the CLI tools
+
+These codes apply to the operator tools above. The forwarder process has its own exit codes, listed with causes
+and actions in [configuration.md](configuration.md#exit-codes-of-the-forwarder).
 
 | Code | Meaning |
 | --- | --- |

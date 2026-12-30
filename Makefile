@@ -95,15 +95,19 @@ help: ## Show available targets
 # ==============================================================================
 
 .PHONY: venv lock
-venv: ## Create .venv with runtime and development dependencies
+# The editable install (--no-deps: the pins above stay authoritative) puts the operator tools
+# (state-show, state-set, rejected-list, recount, hec-smoke, sink-compare, trail-report) into $(VENV)/bin.
+venv: ## Create .venv with runtime and development dependencies and the operator tools
 ifdef UV
 	$(Q)$(UV) venv --python $(PYTHON_VERSION) $(VENV)
 	$(Q)$(UV) pip install --python $(VENV)/bin/python -r requirements.txt -c constraints.txt pytest==$(PYTEST_VERSION) ruff==$(RUFF_VERSION)
+	$(Q)$(UV) pip install --python $(VENV)/bin/python --no-deps -e .
 else
 	$(Q)python3 -m venv $(VENV)
 	$(Q)$(VENV)/bin/pip install -r requirements.txt -c constraints.txt pytest==$(PYTEST_VERSION) ruff==$(RUFF_VERSION)
+	$(Q)$(VENV)/bin/pip install --no-deps -e .
 endif
-	@echo "OK: $(VENV) ready (development and CI installs are version-pinned, not hash-pinned)"
+	@echo "OK: $(VENV) ready, operator tools in $(VENV)/bin (development and CI installs are version-pinned, not hash-pinned)"
 
 lock: ## Regenerate the hashed requirements locks of the forwarder and function images (needs uv)
 	@[ -n "$(UV)" ] || { echo "ERROR: uv not found" >&2; exit 1; }

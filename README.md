@@ -76,6 +76,27 @@ and were brought to the conventions of this repository.
 | `docs/` | Architecture, configuration, operations, alert path, findings; `docs/spec/` is the frozen clean-room specification |
 | `tests/` | Unit and acceptance tests; acceptance tests carry the criterion numbers of the clean-room specification |
 
+## Prerequisites
+
+The versions used by CI are in [tools.versions](tools.versions), the single list for `make` and CI; use those
+versions locally to get the same results.
+
+| Tool | Needed by |
+| --- | --- |
+| Python 3.12 | `make venv`, `make test` (forwarder, tools, sink tests) |
+| [uv](https://docs.astral.sh/uv/) | `make lock`; optional for `make venv` and `make scan` (bandit), which fall back to `python3 -m venv` and an installed bandit |
+| Terraform | `make lint` (fmt, validate) and `make test`: `terraform test` runs against a mocked provider, no cloud account needed, but the binary must be installed |
+| tflint, or docker/podman | `make lint` (tflint runs in a pinned container image when the binary is missing) |
+| shellcheck, shfmt | `make lint` (bin/) |
+| markdownlint (markdownlint-cli) | `make lint` |
+| hadolint | `make lint` (image definitions) |
+| gitleaks | `make secrets`, and the pre-commit hook |
+| docker or podman | `make build`, `make scan` (trivy in a pinned image); docker buildx for `bin/image-build` |
+| [pre-commit](https://pre-commit.com/) | the gitleaks hook before each commit (see [CONTRIBUTING.md](CONTRIBUTING.md)) |
+
+On a Linux amd64 machine `bin/ci-install-tools` installs shellcheck, shfmt, hadolint and gitleaks at the pinned
+versions, each checked against its sha256 (CI uses it the same way).
+
 ## Quick start (local, no cloud)
 
 ```bash
@@ -83,12 +104,15 @@ make venv
 make lint test build
 ```
 
-Run the sink and send a test event:
+`make venv` installs the pinned dependencies and then the package itself (editable, without dependencies), so the
+operator tools `hec-smoke`, `state-show`, `state-set`, `rejected-list`, `recount`, `sink-compare` and `trail-report`
+are in `.venv/bin`. They run on an operator workstation with OCI access, not in the forwarder container (its image
+holds the forwarder only). Run the sink and send a test event:
 
 ```bash
 python3 tools/hec-sink/hecsink.py --token 00000000-0000-0000-0000-000000000000 --out /tmp/events.jsonl &
 DSIEM_HEC_TOKEN=00000000-0000-0000-0000-000000000000 \
-  .venv/bin/python -m dsiem_tools.hec_smoke --url http://127.0.0.1:8088 --insecure
+  .venv/bin/hec-smoke --url http://127.0.0.1:8088 --insecure
 ```
 
 ## Deployment in short
