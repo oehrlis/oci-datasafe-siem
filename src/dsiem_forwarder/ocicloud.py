@@ -14,7 +14,6 @@ from .cloud import ApiError, CloudServices, PreconditionFailed, WindowTooWide
 from .settings import Settings
 from .timefmt import format_ts
 
-AUTH_CHOICES = ("resource", "instance", "config")
 _SMALLER_WINDOW = re.compile(r"(smaller|narrow|reduce|shorter|too (large|wide|long|many))", re.IGNORECASE)
 
 

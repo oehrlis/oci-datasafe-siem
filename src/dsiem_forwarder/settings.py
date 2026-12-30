@@ -22,7 +22,16 @@ FALSE_WORDS = {"false", "no", "0"}
 LABEL_PATTERN = re.compile(r"^[a-z][a-z0-9-]{1,15}$")
 METRIC_NS_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 PARTITION_MODES = ("all", "targets", "tag", "untagged")
+# Single source for DSIEM_LOG_LEVEL: __main__ reads it before the settings exist, to log configuration errors.
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+DEFAULT_LOG_LEVEL = "INFO"
+
+
+def log_level_from(env: Mapping[str, str]) -> str:
+    """``DSIEM_LOG_LEVEL`` for the early logger set-up; an invalid value falls back to the default here and is
+    reported by ``load_settings``."""
+    level = (env.get(PREFIX + "LOG_LEVEL") or DEFAULT_LOG_LEVEL).strip().upper()
+    return level if level in LOG_LEVELS else DEFAULT_LOG_LEVEL
 
 
 class ConfigError(Exception):
@@ -36,7 +45,6 @@ class ConfigError(Exception):
 @dataclass(frozen=True)
 class Settings:
     environment: str
-    environment_allowed: tuple[str, ...]
     worker_name: str
     stack_name: str
     source_compartment: str
@@ -229,7 +237,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
             f"{PREFIX}METRICS_NAMESPACE={metrics_namespace!r} must use letters, digits, underscore and not start "
             "with 'oci_'"
         )
-    log_level = (r.text("LOG_LEVEL", "INFO") or "INFO").upper()
+    log_level = (r.text("LOG_LEVEL", DEFAULT_LOG_LEVEL) or DEFAULT_LOG_LEVEL).upper()
     if log_level not in LOG_LEVELS:
         r.problems.append(f"{PREFIX}LOG_LEVEL={log_level!r} is not one of {','.join(LOG_LEVELS)}")
 
@@ -248,7 +256,6 @@ def load_settings(env: Mapping[str, str]) -> Settings:
 
     settings = Settings(
         environment=environment,
-        environment_allowed=allowed,
         worker_name=worker_name,
         stack_name=stack_name,
         source_compartment=source_compartment,

@@ -16,7 +16,7 @@ from dsiem_forwarder import __version__
 from dsiem_forwarder.jsonlog import LogShipper
 from dsiem_forwarder.ocicloud import _api_error, to_rest_dict
 from dsiem_forwarder.partition import tag_value
-from dsiem_forwarder.settings import ConfigError, load_settings
+from dsiem_forwarder.settings import ConfigError, load_settings, log_level_from
 from dsiem_forwarder.state import ForwarderState, StateConflict, StateFormatError, StateStore, StateWriteFailed
 from dsiem_forwarder.timefmt import StopSignal, format_ts, parse_ts
 
@@ -44,12 +44,19 @@ def test_boolean_words(word, expected):
         ({"DSIEM_TRAIL_ENV_MAP": "[1]"}, "TRAIL_ENV_MAP"),
         ({"DSIEM_PARTITION_CLAIMED": "a"}, "only valid with"),
         ({"DSIEM_ENVIRONMENT_ALLOWED": "Prod"}, "does not match"),
+        ({"DSIEM_LOG_LEVEL": "TRACE"}, "LOG_LEVEL"),
     ],
 )
 def test_config_problems(overrides, fragment):
     with pytest.raises(ConfigError) as info:
         load_settings(base_env(**overrides))
     assert fragment in " ".join(info.value.problems)
+
+
+def test_log_level_has_one_source():
+    assert log_level_from({"DSIEM_LOG_LEVEL": " debug "}) == "DEBUG"
+    assert log_level_from({"DSIEM_LOG_LEVEL": "TRACE"}) == "INFO"  # reported by load_settings, not here
+    assert load_settings(base_env(DSIEM_LOG_LEVEL="warning")).log_level == "WARNING"
 
 
 def test_defaults():

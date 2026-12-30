@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -149,7 +149,3 @@ def rejected_payload(record: dict[str, Any], status: int, response: str, moment:
         "record": record,
     }
     return json.dumps(payload).encode("utf-8")
-
-
-def as_dict(state: ForwarderState) -> dict[str, Any]:
-    return asdict(state)

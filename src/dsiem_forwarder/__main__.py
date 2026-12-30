@@ -16,8 +16,8 @@ from typing import IO
 from .cloud import ApiError, CloudServices
 from .forwarder import Forwarder, StartupError
 from .hec import HecAuthError, HecClient
-from .jsonlog import LogShipper, attach_shipper, setup_logging
-from .settings import ConfigError, Settings, check_hec_url, load_settings
+from .jsonlog import LOGGER_NAME, LogShipper, attach_shipper, setup_logging
+from .settings import ConfigError, Settings, check_hec_url, load_settings, log_level_from
 from .state import StateConflict
 from .timefmt import Clock, StopSignal
 
@@ -81,8 +81,7 @@ def main(
 ) -> int:
     env = os.environ if env is None else env
     worker = (env.get("DSIEM_WORKER_NAME") or "worker-01").strip() or "worker-01"
-    level = (env.get("DSIEM_LOG_LEVEL") or "INFO").strip().upper()
-    formatter = setup_logging(worker, level if level in ("DEBUG", "INFO", "WARNING", "ERROR") else "INFO", stream)
+    formatter = setup_logging(worker, log_level_from(env), stream)
     formatter.add_secret(env.get("DSIEM_HEC_TOKEN", "").strip())
 
     try:
@@ -90,6 +89,7 @@ def main(
     except ConfigError as exc:
         log.error("configuration invalid", extra={"problems": exc.problems})
         return EXIT_CONFIG
+    logging.getLogger(LOGGER_NAME).setLevel(settings.log_level)
 
     stop = stop or StopSignal()
     if handle_signals:

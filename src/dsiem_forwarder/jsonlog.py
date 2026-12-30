@@ -8,7 +8,6 @@ import logging
 import sys
 import threading
 import time
-import uuid
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from typing import IO, Any
@@ -153,7 +152,3 @@ def attach_shipper(shipper: LogShipper, formatter: JsonFormatter) -> None:
     handler = ShipperHandler(shipper)
     handler.setFormatter(formatter)
     logging.getLogger(LOGGER_NAME).addHandler(handler)
-
-
-def log_entry_id() -> str:
-    return uuid.uuid4().hex
