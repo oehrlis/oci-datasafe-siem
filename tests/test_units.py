@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -137,11 +136,9 @@ def test_log_shipper_counts_failures():
     def broken(_lines):
         raise OSError("down")
 
+    # Without the background thread: no wall-clock polling, no dependency on runner speed.
     shipper = LogShipper(broken, "f")
-    shipper.start()
     shipper.offer("x")
-    deadline = time.monotonic() + 7
-    while shipper.errors == 0 and time.monotonic() < deadline:
-        time.sleep(0.05)
+    shipper.offer("y")
     shipper.flush_and_stop(1.0)
-    assert shipper.errors >= 1 and shipper.dropped >= 1
+    assert shipper.errors == 1 and shipper.dropped == 2

@@ -6,10 +6,7 @@ import io
 import itertools
 import json
 import logging
-import os
 import signal
-import threading
-import time
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
@@ -26,7 +23,7 @@ from fakes import (
     target_ocid,
 )
 
-from dsiem_forwarder.__main__ import main
+from dsiem_forwarder.__main__ import install_signal_handlers, main
 from dsiem_forwarder.forwarder import Forwarder, StartupError
 from dsiem_forwarder.hec import HecAuthError, HecClient
 from dsiem_forwarder.ocicloud import OciAudit
@@ -572,31 +569,50 @@ def test_ac18_heartbeat_while_draining_a_backlog(harness, sink):
 
 
 # 19 ------------------------------------------------------------------------------------------------------
-def test_ac19_sigterm_during_pass_exits_0_and_keeps_position(sink_factory):
-    slow = sink_factory(latency_ms=300)
+def test_ac19_stop_during_pass_exits_0_and_keeps_position(sink):
+    # The stop is set by the delivery itself (as the signal handler would), not by a wall-clock timer that
+    # races with a slow runner; the signal handler is tested separately below.
     now = datetime.now(UTC)
     begin = (now - timedelta(minutes=10)).replace(microsecond=0)
     audit = FakeAudit(records_in(begin, 600, spacing_ms=40))
     store = FakeStore()
-    env = base_env(
-        slow.url, DSIEM_START_AT=format_ts(begin), DSIEM_HEC_BATCH_MAX_BYTES="4096", DSIEM_HEC_TIMEOUT_SEC="5"
-    )
-    previous = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
-    timer = threading.Timer(1.0, lambda: os.kill(os.getpid(), signal.SIGTERM))
-    try:
-        timer.start()
-        started = time.monotonic()
-        code = main(env, cloud_factory=lambda s: make_cloud(audit, store), stream=io.StringIO(), clock=Clock())
-        elapsed = time.monotonic() - started
-    finally:
-        timer.cancel()
-        signal.signal(signal.SIGTERM, previous[0])
-        signal.signal(signal.SIGINT, previous[1])
+    stop = StopSignal()
+    env = base_env(sink.url, DSIEM_START_AT=format_ts(begin), DSIEM_HEC_BATCH_MAX_BYTES="4096")
+    original = HecClient.post
+    audit_bodies = 0
+
+    def post_then_stop(self, body):
+        nonlocal audit_bodies
+        result = original(self, body)
+        if b"oci:datasafe:audit" in body:
+            audit_bodies += 1
+            if audit_bodies == 2:
+                stop.set()
+        return result
+
+    cloud = make_cloud(audit, store)
+    with mock.patch.object(HecClient, "post", post_then_stop):
+        code = main(env, lambda s: cloud, io.StringIO(), stop=stop, clock=Clock(), handle_signals=False)
     assert code == 0
-    assert elapsed < 1.0 + 5 + 5
     state = json.loads(store.objects["dsiem/fwd-test/position.json"][0])
     assert state["position"] == format_ts(begin)
-    assert 0 < len(slow.audit_events()) < 600
+    assert 0 < len(sink.audit_events()) < 600
+    assert audit_bodies == 2  # no request after the stop
+
+
+def test_ac19_signal_handlers_set_the_stop():
+    previous = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+    try:
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            stop = StopSignal()
+            install_signal_handlers(stop)
+            handler = signal.getsignal(signum)
+            assert callable(handler) and handler not in previous
+            handler(signum, None)  # call the installed handler; no real signal to the test process
+            assert stop.is_set()
+    finally:
+        signal.signal(signal.SIGTERM, previous[0])
+        signal.signal(signal.SIGINT, previous[1])
 
 
 # 20 ------------------------------------------------------------------------------------------------------
