@@ -80,6 +80,7 @@ class Settings:
     hec_batch_max_bytes: int
     hec_timeout_sec: int
     hec_retry_max_sec: int
+    hec_reject_stop: int
     hec_tls_verify: bool
     hec_ca_file: str | None
     heartbeat_sec: int
@@ -291,6 +292,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         hec_batch_max_bytes=r.integer("HEC_BATCH_MAX_BYTES", 524288, 4096, 10485760),
         hec_timeout_sec=r.integer("HEC_TIMEOUT_SEC", 30, 1, 300),
         hec_retry_max_sec=r.integer("HEC_RETRY_MAX_SEC", 120, 1, 3600),
+        hec_reject_stop=r.integer("HEC_REJECT_STOP", 50, 1, 100000),
         hec_tls_verify=tls_verify,
         hec_ca_file=r.text("HEC_CA_FILE"),
         heartbeat_sec=r.integer("HEARTBEAT_SEC", 300, 30, 3600),

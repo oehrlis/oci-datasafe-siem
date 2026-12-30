@@ -43,28 +43,6 @@ def records_in(start: datetime, count: int, spacing_ms: int = 10, target: int = 
     return [make_record(first + i, start + timedelta(milliseconds=spacing_ms * i), target) for i in range(count)]
 
 
-class ListHandler(logging.Handler):
-    def __init__(self) -> None:
-        super().__init__()
-        self.records: list[logging.LogRecord] = []
-
-    def emit(self, record: logging.LogRecord) -> None:
-        self.records.append(record)
-
-    def messages(self, level: int = logging.DEBUG) -> list[str]:
-        return [r.getMessage() for r in self.records if r.levelno >= level]
-
-
-@pytest.fixture
-def logs():
-    handler = ListHandler()
-    logger = logging.getLogger("dsiem")
-    logger.addHandler(handler)
-    logger.setLevel(logging.DEBUG)
-    yield handler
-    logger.removeHandler(handler)
-
-
 def start_at(**env: str) -> dict[str, str]:
     return {"DSIEM_START_AT": format_ts(START), **env}
 

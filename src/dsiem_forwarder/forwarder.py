@@ -10,7 +10,7 @@ from typing import Any
 from . import __version__
 from .checks import RecountResult, classify_trail, pick_recount_window, recount
 from .cloud import ApiError, CloudServices, WindowTooWide
-from .hec import BatchSender, HecClient, ShutdownRequested
+from .hec import BatchSender, HecClient, HecRejectSeries, ShutdownRequested
 from .partition import Partition, log_changes, resolve
 from .reading import AdaptiveWidth, iter_pages
 from .settings import Settings
@@ -81,6 +81,7 @@ class Forwarder:
             self.stop,
             park=self._park,
             on_progress=self.tick,
+            reject_stop=settings.hec_reject_stop,
         )
         self.width = AdaptiveWidth(
             settings.window_initial_sec, settings.window_min_sec, settings.window_max_sec, settings.window_page_budget
@@ -157,7 +158,7 @@ class Forwarder:
                 "settle_delay_sec": s.settle_delay_sec,
                 "page_limit": s.page_limit,
                 "window_sec": [s.window_min_sec, s.window_initial_sec, s.window_max_sec],
-                "hec_host": self.hec.host,
+                "hec_url": self.hec.redacted_url,
                 "metrics": bool(self.cloud.metrics and s.metrics_compartment),
                 "custom_log": bool(s.log_ocid),
             },
@@ -271,6 +272,14 @@ class Forwarder:
             self.sender.flush()
         except ShutdownRequested:
             self.sender.discard()
+            raise
+        except HecRejectSeries as exc:
+            self.sender.discard()
+            self.counters.task_error("pass")
+            log.error(
+                "HEC rejects a series of records; pass stopped, position kept",
+                extra={"window": [format_ts(position), format_ts(end)], "error": str(exc)},
+            )
             raise
         except WindowTooWide as exc:
             self.sender.discard()
@@ -611,7 +620,7 @@ class Forwarder:
     def _send_heartbeat(self) -> None:
         event = self.heartbeat_event()
         result = self.sender.send_once(self._envelope(self.settings.sourcetype_heartbeat, event, self.clock.now()))
-        if result.status != 200:
+        if not result.accepted:
             self.counters.task_error("heartbeat")
             log.warning("heartbeat not delivered", extra={"hec_status": result.status, "hec_body": result.text[:300]})
 

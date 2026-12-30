@@ -80,6 +80,8 @@ class SinkConfig:
     max_bytes: int = 1_000_000
     fail_plan: list[tuple[int, int, int]] = field(default_factory=list)
     reject_field: tuple[str, str] | None = None
+    # Splunk may index the events before an invalid one and still answer 400 for the request.
+    partial_reject: bool = False
     latency_ms: int = 0
     control: bool = False
     healthy: bool = True
@@ -189,12 +191,12 @@ class Handler(BaseHTTPRequestHandler):
         if state.config.latency_ms:
             time.sleep(state.config.latency_ms / 1000)
         status, body, events, token = self._evaluate(seq, raw)
-        if status == 200:
+        if events:
             state.store(events, seq, token)
-        else:
+        if status != 200:
             state.count_rejected(status)
         self._reply(status, body)
-        self._log(seq, status, len(events) if status == 200 else 0, len(raw), started)
+        self._log(seq, status, len(events), len(raw), started)
 
     def _evaluate(self, seq: int, raw: bytes) -> tuple[int, dict[str, Any] | None, list[dict[str, Any]], str]:
         config = self.server.state.config
@@ -237,7 +239,8 @@ class Handler(BaseHTTPRequestHandler):
                 name, expected = config.reject_field
                 event = value["event"]
                 if isinstance(event, dict) and str(event.get(name)) == expected and name in event:
-                    return 400, {"text": "Invalid data format", "code": 6, "invalid-event-number": index}, [], token
+                    stored = values[:index] if config.partial_reject else []
+                    return 400, {"text": "Invalid data format", "code": 6, "invalid-event-number": index}, stored, token
         return 200, {"text": "Success", "code": 0}, values, token
 
     def _control(self, raw: bytes) -> None:
@@ -254,6 +257,8 @@ class Handler(BaseHTTPRequestHandler):
             if "reject_field" in request:
                 value = request["reject_field"]
                 state.config.reject_field = tuple(value.split("=", 1)) if value else None  # type: ignore[assignment]
+            if "partial_reject" in request:
+                state.config.partial_reject = bool(request["partial_reject"])
         except (ValueError, AttributeError) as exc:
             self._reply(400, {"text": str(exc), "code": 6})
             return
@@ -304,6 +309,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--tls-key", default=env.get("HECSINK_TLS_KEY"))
     parser.add_argument("--fail-plan", default=env.get("HECSINK_FAIL_PLAN"))
     parser.add_argument("--reject-field", default=env.get("HECSINK_REJECT_FIELD"), help="name=value")
+    parser.add_argument(
+        "--partial-reject",
+        action="store_true",
+        default=env.get("HECSINK_PARTIAL_REJECT", "").lower() == "true",
+        help="with --reject-field: store the events before the rejected one, then answer 400",
+    )
     parser.add_argument("--latency-ms", type=int, default=int(env.get("HECSINK_LATENCY_MS", "0")))
     parser.add_argument("--control", action="store_true", default=env.get("HECSINK_CONTROL", "").lower() == "true")
     args = parser.parse_args(argv)
@@ -329,6 +340,7 @@ def main(argv: list[str] | None = None) -> int:
         max_bytes=args.max_bytes,
         fail_plan=args.plan,
         reject_field=tuple(args.reject_field.split("=", 1)) if args.reject_field else None,  # type: ignore[arg-type]
+        partial_reject=args.partial_reject,
         latency_ms=args.latency_ms,
         control=args.control,
     )
