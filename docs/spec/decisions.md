@@ -1,5 +1,7 @@
 # Decisions taken while writing the specification
 
+> Frozen clean-room record (state of `573359a`), not maintained. Current behaviour: [README.md](README.md).
+
 Session decisions (reversible) by the specifying session on 2026-12-18. The owner reviews them later; none of them
 has an effect outside this repository.
 

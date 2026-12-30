@@ -73,8 +73,8 @@ and were brought to the conventions of this repository.
 | `terraform/modules/notifications/` | ONS topics and Events rules by severity |
 | `terraform/examples/` | Example root modules for the forwarder and the alert path |
 | `splunk/` | Sourcetypes and CIM aliases for a Splunk app |
-| `docs/` | Architecture, configuration, operations, alert path, specification, findings |
-| `tests/` | Acceptance tests, numbered after the criteria in the specification |
+| `docs/` | Architecture, configuration, operations, alert path, findings; `docs/spec/` is the frozen clean-room specification |
+| `tests/` | Unit and acceptance tests; acceptance tests carry the criterion numbers of the clean-room specification |
 
 ## Quick start (local, no cloud)
 

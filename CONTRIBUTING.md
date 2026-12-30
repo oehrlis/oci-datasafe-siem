@@ -4,8 +4,10 @@ Thanks for your interest. Issues and pull requests are welcome.
 
 ## Ground rules
 
-- Behaviour is defined by [docs/spec/](docs/spec/). A change in behaviour changes the specification in the same
-  pull request; a new acceptance criterion gets a test named after its number.
+- Behaviour is defined by the tests and by [docs/](docs/) ([configuration.md](docs/configuration.md),
+  [architecture.md](docs/architecture.md), [operations.md](docs/operations.md)). A change in behaviour changes the
+  tests and these pages in the same pull request. [docs/spec/](docs/spec/README.md) is the frozen clean-room record;
+  do not edit it.
 - No customer, tenancy or host names in code, tests, documentation or commit messages. Use `example.com`,
   `<compartment-ocid>` and similar placeholders.
 - Python: PEP 8, type hints, `ruff` clean. Bash: OraDBA header, `set -euo pipefail`, `shellcheck` and `shfmt` clean.

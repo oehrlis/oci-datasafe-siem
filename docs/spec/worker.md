@@ -1,5 +1,7 @@
 # Audit forwarder - functional specification
 
+> Frozen clean-room record (state of `573359a`), not maintained. Current behaviour: [README.md](README.md).
+
 Status: draft 1, 2026-12-18. Language: English. Normative words: **must**, **must not**, **should**, **may**.
 
 This document describes **behaviour and interfaces** of the audit forwarder ("the forwarder"): a long-running
