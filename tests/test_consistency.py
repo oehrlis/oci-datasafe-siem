@@ -55,6 +55,16 @@ def test_requirements_locks_agree_with_their_constraints():
         assert "--hash=sha256:" in (folder / "requirements.lock").read_text()
 
 
+def test_function_lock_is_exactly_the_constraints_closure():
+    # The image installs the lock with --no-deps: fdk's declared test tooling (pytest, Cython) must not be in it.
+    lock = pins(FUNCTION / "requirements.lock")
+    constraints = pins(FUNCTION / "constraints.txt")
+    assert lock == constraints, (
+        f"lock-only {sorted(lock.keys() - constraints.keys())}, "
+        f"constraints-only {sorted(constraints.keys() - lock.keys())}: run make lock"
+    )
+
+
 def test_pyproject_lower_bounds_equal_the_tested_pins():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     direct = pins(ROOT / "requirements.txt")

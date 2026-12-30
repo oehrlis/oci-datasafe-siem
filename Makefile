@@ -109,7 +109,7 @@ lock: ## Regenerate the hashed requirements locks of the forwarder and function 
 	@[ -n "$(UV)" ] || { echo "ERROR: uv not found" >&2; exit 1; }
 	$(Q)$(UV) pip compile requirements.txt -c constraints.txt --universal --python-version 3.12 \
 		--generate-hashes --no-build --no-annotate -o requirements.lock
-	$(Q)cd $(ALERT_FN) && $(UV) pip compile requirements.txt -c constraints.txt --universal --python-version 3.11 \
+	$(Q)cd $(ALERT_FN) && $(UV) pip compile constraints.txt --no-deps --universal --python-version 3.11 \
 		--generate-hashes --no-build --no-annotate -o requirements.lock
 	@echo "OK: requirements.lock files refreshed"
 

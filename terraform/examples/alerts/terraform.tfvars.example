@@ -13,3 +13,10 @@ hec_token_secret_ocid     = "<secret-ocid>"
 env_map = {
   "<compartment-ocid>" = "lab"
 }
+# Optional: egress-only NSG of the function application.
+# hec_egress_cidr    = "192.0.2.10/32"
+# hec_port           = 8088
+# service_cidr_label = "all-zrh-services-in-oracle-services-network"
+# Optional, second apply: narrow the any-user statements to this connector
+# (value: output alerts.connector_ocid of the first apply).
+# connector_ocid = "<connector-ocid>"

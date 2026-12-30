@@ -21,7 +21,7 @@ variables {
   alerts_compartment_ocid = "ocid1.compartment.oc1..alerts"
   events_compartment_ocid = "ocid1.compartment.oc1..datasafe"
   subnet_ocid             = "ocid1.subnet.oc1..example"
-  function_image          = "zrh.ocir.io/examplens/dsiem-alert-forwarder@sha256:0000"
+  function_image          = "zrh.ocir.io/examplens/dsiem-alert-forwarder@sha256:0000000000000000000000000000000000000000000000000000000000000000"
   hec_url_secret_ocid     = "ocid1.vaultsecret.oc1..example-url"
   hec_token_secret_ocid   = "ocid1.vaultsecret.oc1..example-hec"
   env_map                 = { "ocid1.compartment.oc1..prod" = "prod" }
@@ -93,6 +93,11 @@ run "function_gets_dsiem_configuration_only" {
     condition     = output.function_config["DSIEM_HEC_TLS_VERIFY"] == "true"
     error_message = "TLS verification must be on by default."
   }
+
+  assert {
+    condition     = output.function_config["DSIEM_LOG_ONLY"] == "false"
+    error_message = "Log-only mode must be off unless switched on explicitly."
+  }
 }
 
 run "secrets_are_scoped_to_the_two_hec_secrets" {
@@ -119,6 +124,132 @@ run "image_must_be_pinned_by_digest" {
   }
 
   expect_failures = [var.function_image]
+}
+
+run "short_digest_is_rejected" {
+  command = plan
+
+  variables {
+    function_image = "zrh.ocir.io/examplens/dsiem-alert-forwarder@sha256:0000"
+  }
+
+  expect_failures = [var.function_image]
+}
+
+# INV-4: any-user only for the Service Connector, by principal type and compartment.
+run "any_user_is_restricted_to_the_service_connector" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for s in output.policy_statements : !startswith(s, "allow any-user") || (
+        strcontains(s, " where all {") && strcontains(s, "request.principal.type = 'serviceconnector'")
+        && strcontains(s, "request.principal.compartment.id = 'ocid1.compartment.oc1..alerts'")
+      )
+    ])
+    error_message = "Every any-user statement must carry the Service Connector principal type and compartment."
+  }
+
+  assert {
+    condition     = length([for s in output.policy_statements : s if strcontains(s, "request.principal.id")]) == 0
+    error_message = "Without connector_ocid the statements must not name a connector."
+  }
+
+  assert {
+    condition     = oci_identity_dynamic_group.alerts[0].matching_rule == "ALL {resource.type = 'fnfunc', resource.id = '${oci_functions_function.alert_forwarder.id}'}"
+    error_message = "The dynamic group must match the alert forwarder function only."
+  }
+}
+
+run "connector_ocid_narrows_the_any_user_statements" {
+  command = plan
+
+  variables {
+    connector_ocid = "ocid1.serviceconnector.oc1..example"
+  }
+
+  assert {
+    condition = length([
+      for s in output.policy_statements : s
+      if startswith(s, "allow any-user") && strcontains(s, "request.principal.id = 'ocid1.serviceconnector.oc1..example'")
+    ]) == 3
+    error_message = "All three any-user statements must be narrowed to the connector."
+  }
+}
+
+run "connector_ocid_must_be_a_connector" {
+  command = plan
+
+  variables {
+    connector_ocid = "ocid1.fnfunc.oc1..example"
+  }
+
+  expect_failures = [var.connector_ocid]
+}
+
+# F-38: optional egress NSG of the function application.
+run "no_nsg_without_hec_egress_cidr" {
+  command = plan
+
+  assert {
+    condition     = length(oci_core_network_security_group.alerts) == 0 && length(oci_functions_application.alerts.network_security_group_ids) == 0
+    error_message = "Without hec_egress_cidr the module creates no NSG."
+  }
+}
+
+run "hec_egress_cidr_gives_the_application_an_egress_nsg" {
+  command = apply
+
+  variables {
+    hec_egress_cidr    = "192.0.2.10/32"
+    hec_port           = 443
+    service_cidr_label = "all-zrh-services-in-oracle-services-network"
+  }
+
+  assert {
+    condition     = oci_functions_application.alerts.network_security_group_ids == toset([oci_core_network_security_group.alerts[0].id])
+    error_message = "The function application must use the module's NSG."
+  }
+
+  assert {
+    condition = (
+      oci_core_network_security_group_security_rule.alerts_egress_hec[0].direction == "EGRESS"
+      && oci_core_network_security_group_security_rule.alerts_egress_hec[0].destination == "192.0.2.10/32"
+      && oci_core_network_security_group_security_rule.alerts_egress_hec[0].tcp_options[0].destination_port_range[0].min == 443
+      && oci_core_network_security_group_security_rule.alerts_egress_osn[0].destination_type == "SERVICE_CIDR_BLOCK"
+    )
+    error_message = "The NSG must allow egress to the HEC CIDR and port and to the Oracle Services Network only."
+  }
+
+  assert {
+    condition     = contains(output.policy_statements, "allow service faas to use virtual-network-family in compartment id ocid1.compartment.oc1..alerts")
+    error_message = "The Functions service needs the network family in the NSG compartment."
+  }
+
+  assert {
+    condition     = length(output.display_names) == 11
+    error_message = "The NSG name must be part of the naming check."
+  }
+}
+
+run "hec_egress_to_the_internet_is_rejected" {
+  command = plan
+
+  variables {
+    hec_egress_cidr = "0.0.0.0/0"
+  }
+
+  expect_failures = [var.hec_egress_cidr]
+}
+
+run "hec_port_out_of_range_is_rejected" {
+  command = plan
+
+  variables {
+    hec_port = 0
+  }
+
+  expect_failures = [var.hec_port]
 }
 
 run "iam_can_be_left_to_the_caller" {

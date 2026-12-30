@@ -44,6 +44,7 @@ output "display_names" {
     [oci_functions_application.alerts.display_name, oci_functions_function.alert_forwarder.display_name],
     [oci_logging_log_group.alerts.display_name, oci_logging_log.invoke.display_name],
     [oci_sch_service_connector.alerts.display_name],
+    [for n in oci_core_network_security_group.alerts : n.display_name],
     [for g in oci_identity_dynamic_group.alerts : g.name],
     [for p in oci_identity_policy.alerts : p.name],
   )

@@ -15,6 +15,10 @@ terraform {
       version = "~> 10.0"
     }
   }
+
+  # Remote state: see the commented backend block and its explanation in
+  # terraform/examples/forwarder/main.tf; use a key of its own here, e.g.
+  # key = "dsiem/alerts/terraform.tfstate".
 }
 
 provider "oci" {
@@ -35,6 +39,10 @@ module "alerts" {
   hec_url_secret_ocid     = var.hec_url_secret_ocid
   hec_token_secret_ocid   = var.hec_token_secret_ocid
   env_map                 = var.env_map
+  hec_egress_cidr         = var.hec_egress_cidr
+  hec_port                = var.hec_port
+  service_cidr_label      = var.service_cidr_label
+  connector_ocid          = var.connector_ocid
 }
 
 module "notifications" {
@@ -46,6 +54,12 @@ module "notifications" {
   events_compartment_ocid = var.datasafe_compartment_ocid
 }
 
+# Module API (outputs.tf of each module). alerts: stream_ocid, function_ocid,
+# connector_ocid, event_rule_ocids, policy_statements, function_config,
+# display_names. notifications: topic_ocids, event_rule_ocids, display_names.
+# event_rule_ocids and policy_statements are there for callers that manage
+# rules or IAM elsewhere (create_iam = false); the example passes on what an
+# operator needs, including connector_ocid for the second apply.
 output "alerts" {
   description = "Module outputs (no secret values)."
   value = {

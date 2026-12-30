@@ -86,14 +86,22 @@ variable "service_cidr_label" {
 }
 
 variable "hec_egress_cidr" {
-  description = "CIDR of the Splunk HEC endpoint."
+  description = "CIDR of the Splunk HEC endpoint, as narrow as possible (a /32 for one host). The whole internet is rejected."
   type        = string
+  validation {
+    condition     = can(cidrhost(var.hec_egress_cidr, 0)) && !contains(["0.0.0.0/0", "::/0"], var.hec_egress_cidr)
+    error_message = "hec_egress_cidr must be a valid CIDR other than 0.0.0.0/0 or ::/0, e.g. 192.0.2.10/32."
+  }
 }
 
 variable "hec_port" {
   description = "TCP port of the Splunk HEC endpoint."
   type        = number
   default     = 8088
+  validation {
+    condition     = var.hec_port >= 1 && var.hec_port <= 65535 && floor(var.hec_port) == var.hec_port
+    error_message = "hec_port must be an integer between 1 and 65535."
+  }
 }
 
 # -- secrets -------------------------------------------------------------------
@@ -149,8 +157,12 @@ variable "hec_token_secret_ocid" {
 
 # -- image and storage ---------------------------------------------------------
 variable "image_url" {
-  description = "Forwarder image, preferably by digest: <region>.ocir.io/<namespace>/dsiem-forwarder@sha256:..."
+  description = "Forwarder image pinned by digest: <region>.ocir.io/<namespace>/dsiem-forwarder@sha256:<64 hex>. A tag is rejected: a restart would pull whatever the tag points to."
   type        = string
+  validation {
+    condition     = can(regex("@sha256:[0-9a-f]{64}$", var.image_url))
+    error_message = "image_url must be pinned by digest (@sha256: followed by 64 lowercase hex characters), not by tag."
+  }
 }
 
 variable "ocir_compartment_ocid" {
@@ -276,6 +288,12 @@ variable "forwarders" {
   validation {
     condition     = alltrue(flatten([for v in values(var.forwarders) : [for k in keys(v.extra_env) : startswith(k, "DSIEM_")]]))
     error_message = "extra_env keys must start with DSIEM_."
+  }
+  validation {
+    condition = alltrue(flatten([
+      for v in values(var.forwarders) : [for k in keys(v.extra_env) : !contains(["DSIEM_HEC_TOKEN", "DSIEM_HEC_URL"], k)]
+    ]))
+    error_message = "extra_env must not carry DSIEM_HEC_TOKEN or DSIEM_HEC_URL: the HEC URL and token come from the Vault secrets (INV-6)."
   }
 }
 

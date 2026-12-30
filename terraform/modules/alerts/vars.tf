@@ -65,6 +65,16 @@ variable "create_iam" {
   default     = true
 }
 
+variable "connector_ocid" {
+  description = "OCID of this module's Service Connector (output connector_ocid of a first apply). Set: the any-user statements also require request.principal.id, so no other connector in the compartment can read the stream or invoke the function. Empty (first apply): principal type and compartment only."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.connector_ocid == "" || startswith(var.connector_ocid, "ocid1.serviceconnector.")
+    error_message = "connector_ocid must be empty or a Service Connector OCID (ocid1.serviceconnector...)."
+  }
+}
+
 # -- network and image ---------------------------------------------------------
 variable "subnet_ocid" {
   description = "Existing private subnet for the function application, with egress to the HEC. The module creates no network."
@@ -72,12 +82,38 @@ variable "subnet_ocid" {
 }
 
 variable "function_image" {
-  description = "Image of functions/alert-forwarder in OCIR, by digest (region.ocir.io/namespace/repo@sha256:...)."
+  description = "Image of functions/alert-forwarder in OCIR, by digest (region.ocir.io/namespace/repo@sha256:<64 hex>)."
   type        = string
   validation {
-    condition     = can(regex("@sha256:[0-9a-f]+$", var.function_image))
-    error_message = "function_image must be pinned by digest (@sha256:...), not by tag."
+    condition     = can(regex("@sha256:[0-9a-f]{64}$", var.function_image))
+    error_message = "function_image must be pinned by digest (@sha256: followed by 64 lowercase hex characters), not by tag."
   }
+}
+
+variable "hec_egress_cidr" {
+  description = "CIDR of the Splunk HEC endpoint. Set: the function application gets an egress-only NSG (HEC CIDR and port, and with service_cidr_label HTTPS to the Oracle Services Network). Empty: no NSG, the subnet's security list alone applies."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.hec_egress_cidr == "" || (can(cidrhost(var.hec_egress_cidr, 0)) && !contains(["0.0.0.0/0", "::/0"], var.hec_egress_cidr))
+    error_message = "hec_egress_cidr must be empty or a valid CIDR other than 0.0.0.0/0 or ::/0, e.g. 192.0.2.10/32."
+  }
+}
+
+variable "hec_port" {
+  description = "TCP port of the Splunk HEC endpoint (NSG rule)."
+  type        = number
+  default     = 8088
+  validation {
+    condition     = var.hec_port >= 1 && var.hec_port <= 65535 && floor(var.hec_port) == var.hec_port
+    error_message = "hec_port must be an integer between 1 and 65535."
+  }
+}
+
+variable "service_cidr_label" {
+  description = "Oracle Services Network CIDR label for egress 443 in the NSG (Vault secrets), e.g. all-zrh-services-in-oracle-services-network. Empty: no OSN rule in the NSG."
+  type        = string
+  default     = ""
 }
 
 # -- HEC -----------------------------------------------------------------------
@@ -101,6 +137,12 @@ variable "hec_tls_verify" {
   description = "Verify the HEC certificate."
   type        = bool
   default     = true
+}
+
+variable "log_only" {
+  description = "Log the events instead of forwarding them (DSIEM_LOG_ONLY). Without it, a missing or PLACEHOLDER HEC URL fails every invocation."
+  type        = bool
+  default     = false
 }
 
 variable "env_map" {

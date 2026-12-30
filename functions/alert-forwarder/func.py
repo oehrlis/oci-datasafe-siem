@@ -7,20 +7,28 @@ event per message.
 
 Configuration (environment variables, all optional unless noted):
 
-* ``DSIEM_HEC_URL_SECRET_OCID``, ``DSIEM_HEC_TOKEN_SECRET_OCID``: Vault secrets
-  with the HEC base URL and token. Without the URL secret, or with the secret
-  value ``PLACEHOLDER``, the function runs in log-only mode and says so.
+* ``DSIEM_HEC_URL_SECRET_OCID``, ``DSIEM_HEC_TOKEN_SECRET_OCID`` (required
+  unless ``DSIEM_LOG_ONLY=true``): Vault secrets with the HEC base URL and
+  token. A missing URL secret, an empty value or the value ``PLACEHOLDER`` is
+  an error: the invocation fails and the batch stays in the stream.
+* ``DSIEM_LOG_ONLY``: ``true`` logs the events instead of forwarding them; the
+  only way to run without a HEC. Default ``false``.
 * ``DSIEM_HEC_INDEX``: Splunk index, sent only when set.
 * ``DSIEM_ENV_MAP``: JSON object compartment OCID -> environment label. Sets
   ``dsiem_env`` and the HEC source ``oci:datasafe:<env>``; unmapped
   compartments get ``unknown`` and a warning naming the OCID.
 * ``DSIEM_TARGET_LOOKUP``: JSON object target OCID -> ``{"name", "type"}``,
   adds ``dsiem_target_name`` and ``dsiem_target_type``.
-* ``DSIEM_HEC_TLS_VERIFY``: ``true`` (default) or ``false``.
+* ``DSIEM_HEC_TLS_VERIFY``: ``true`` (default) or ``false``. The HEC URL must
+  use https unless this is ``false``.
 * ``DSIEM_DEBUG``: ``true`` logs full event bodies (they can carry SQL text and
   user names); default ``false`` logs only the envelope.
 
-A non-2xx HEC response raises, so the Service Connector retries the batch.
+HEC responses: 400 and 413 split the batch in halves until the rejected single
+events are found; each is dropped with an error log line (event ID and status).
+401 and 403 drop the cached secrets and retry once with freshly read values
+(token rotation). Every other non-2xx status, 429 and 5xx included, and every
+connection error raises, so the Service Connector retries the batch.
 """
 
 from __future__ import annotations
@@ -34,6 +42,7 @@ import os
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
@@ -43,13 +52,26 @@ ENV_UNKNOWN = "unknown"
 PLACEHOLDER = "PLACEHOLDER"
 HEC_PATH = "/services/collector/event"
 HEC_TIMEOUT_SEC = 15
+# Statuses that reject the content of the batch, not the delivery path: the
+# batch is split until the rejected single events are found.
+HEC_REJECT_STATUSES = (400, 413)
+# Statuses that may mean a rotated token: the secrets are read again once.
+HEC_AUTH_STATUSES = (401, 403)
 
 _TRUE = {"true", "yes", "1"}
 _FALSE = {"false", "no", "0"}
 
 
 class ConfigError(ValueError):
-    """An environment variable holds a value the function does not accept."""
+    """An environment variable or a secret holds a value the function does not accept."""
+
+
+class HecError(RuntimeError):
+    """The HEC did not accept the batch; the invocation fails and the connector retries."""
+
+
+class HecAuthError(HecError):
+    """The HEC refused the token (401 or 403)."""
 
 
 def parse_bool(name: str, raw: str | None, default: bool) -> bool:
@@ -88,6 +110,7 @@ class Settings:
     target_lookup: dict[str, dict[str, str]] = field(default_factory=dict)
     tls_verify: bool = True
     debug: bool = False
+    log_only: bool = False
 
 
 def load_settings(environ: dict[str, str] | None = None) -> Settings:
@@ -103,7 +126,11 @@ def load_settings(environ: dict[str, str] | None = None) -> Settings:
             values[key] = parser(name, env.get(name))
         except ConfigError as exc:
             problems.append(str(exc))
-    for key, name, default in (("tls_verify", "DSIEM_HEC_TLS_VERIFY", True), ("debug", "DSIEM_DEBUG", False)):
+    for key, name, default in (
+        ("tls_verify", "DSIEM_HEC_TLS_VERIFY", True),
+        ("debug", "DSIEM_DEBUG", False),
+        ("log_only", "DSIEM_LOG_ONLY", False),
+    ):
         try:
             values[key] = parse_bool(name, env.get(name), default)
         except ConfigError as exc:
@@ -139,7 +166,10 @@ def decode_body(raw: bytes) -> list[dict[str, Any]]:
     JSON. A JSON object is accepted for manual invocations: either
     ``{"payload": [<messages>]}`` or a single event.
     """
-    body = json.loads(raw or b"[]")
+    try:
+        body = json.loads(raw or b"[]")
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise ValueError(f"request body is not JSON: {exc}") from exc
     if isinstance(body, list):
         messages = body
     elif isinstance(body, dict) and isinstance(body.get("payload"), list):
@@ -255,25 +285,78 @@ def hec_endpoint(base_url: str) -> str:
     return url if url.endswith(HEC_PATH) else url + HEC_PATH
 
 
+def check_hec_url(url: str, tls_verify: bool) -> str | None:
+    """Return a problem description for a HEC base URL, or None when it is usable.
+
+    Same rule as the forwarder (``dsiem_forwarder.settings.check_hec_url``):
+    https, unless certificate verification is switched off explicitly. The
+    description never contains the URL itself.
+    """
+    parsed = urlparse(url)
+    if parsed.scheme not in ("https", "http") or not parsed.hostname:
+        return "must be an absolute URL like https://host:8088"
+    if parsed.scheme != "https" and tls_verify:
+        return "must use https unless DSIEM_HEC_TLS_VERIFY=false"
+    return None
+
+
+def event_id(event: dict[str, Any]) -> str:
+    """CloudEvent ID for log lines; never the event body."""
+    value = event.get("eventID") or event.get("eventId") or event.get("id")
+    return str(value) if value else "unknown"
+
+
+def _post(session: Any, url: str, token: str, events: list[dict[str, Any]], settings: Settings) -> Any:
+    try:
+        return session.post(
+            hec_endpoint(url),
+            data=hec_body(events, settings).encode("utf-8"),
+            headers={"Authorization": f"Splunk {token}", "Content-Type": "application/json"},
+            timeout=HEC_TIMEOUT_SEC,
+            verify=settings.tls_verify,
+        )
+    except Exception as exc:  # any transport failure: the connector retries the batch
+        # The exception text of the HTTP client names host and port; the class name is enough here.
+        raise HecError(f"HEC not reachable: {type(exc).__name__}") from exc
+
+
 def post_events(session: Any, url: str, token: str, events: list[dict[str, Any]], settings: Settings) -> int:
-    """POST all events in one request; raise on any non-2xx status."""
-    response = session.post(
-        hec_endpoint(url),
-        data=hec_body(events, settings).encode("utf-8"),
-        headers={"Authorization": f"Splunk {token}", "Content-Type": "application/json"},
-        timeout=HEC_TIMEOUT_SEC,
-        verify=settings.tls_verify,
-    )
-    if not 200 <= response.status_code < 300:
-        raise RuntimeError(f"HEC returned {response.status_code}: {response.text[:300]}")
-    return len(events)
+    """POST the events, drop single events the HEC rejects as content. Returns the number accepted.
+
+    400 and 413 split the batch in halves until single events remain; a rejected
+    single event is dropped with an error line (event ID, status, HEC reply). 401
+    and 403 raise :class:`HecAuthError`, every other non-2xx status raises
+    :class:`HecError`.
+    """
+    response = _post(session, url, token, events, settings)
+    status = response.status_code
+    if 200 <= status < 300:
+        return len(events)
+    if status in HEC_AUTH_STATUSES:
+        raise HecAuthError(f"HEC refused the token: status {status}")
+    if status in HEC_REJECT_STATUSES:
+        if len(events) == 1:
+            event = events[0]
+            logger.error(
+                "HEC rejected event, dropped: eventID=%s eventType=%s status=%d reply=%s",
+                event_id(event),
+                event.get("eventType", ""),
+                status,
+                response.text[:200],
+            )
+            return 0
+        half = len(events) // 2
+        return post_events(session, url, token, events[:half], settings) + post_events(
+            session, url, token, events[half:], settings
+        )
+    raise HecError(f"HEC returned {status}: {response.text[:300]}")
 
 
 _SECRET_CACHE: dict[str, str] = {}
 
 
 def read_secret(client: Any, secret_ocid: str) -> str:
-    """Read a Vault secret once per container."""
+    """Read a Vault secret once per container; :func:`forget_secrets` forces a new read."""
     if secret_ocid not in _SECRET_CACHE:
         bundle = client.get_secret_bundle(secret_id=secret_ocid)
         content = bundle.data.secret_bundle_content.content
@@ -281,9 +364,33 @@ def read_secret(client: Any, secret_ocid: str) -> str:
     return _SECRET_CACHE[secret_ocid]
 
 
+def forget_secrets(*secret_ocids: str) -> None:
+    """Drop cached secret values, e.g. after the HEC refused a token rotated in the vault."""
+    for secret_ocid in secret_ocids:
+        _SECRET_CACHE.pop(secret_ocid, None)
+
+
+def hec_credentials(secrets: Any, settings: Settings) -> tuple[str, str]:
+    """HEC URL and token from the vault; anything unusable is a :class:`ConfigError`."""
+    if not settings.hec_url_secret_ocid or not settings.hec_token_secret_ocid:
+        raise ConfigError(
+            "DSIEM_HEC_URL_SECRET_OCID and DSIEM_HEC_TOKEN_SECRET_OCID must be set (or DSIEM_LOG_ONLY=true)"
+        )
+    url = read_secret(secrets, settings.hec_url_secret_ocid)
+    if not url or url.upper() == PLACEHOLDER:
+        raise ConfigError("the HEC URL secret is empty or PLACEHOLDER; set it, or set DSIEM_LOG_ONLY=true")
+    problem = check_hec_url(url, settings.tls_verify)
+    if problem:
+        raise ConfigError(f"the HEC URL in the secret {problem}")
+    token = read_secret(secrets, settings.hec_token_secret_ocid)
+    if not token or token.upper() == PLACEHOLDER:
+        raise ConfigError("the HEC token secret is empty or PLACEHOLDER")
+    return url, token
+
+
 def log_only(events: list[dict[str, Any]], settings: Settings) -> None:
-    """Log-only mode: no HEC configured. Every event is logged, bodies only in debug."""
-    logger.warning("log-only mode: no HEC URL configured, %d events are logged and not forwarded", len(events))
+    """Log-only mode (DSIEM_LOG_ONLY=true). Every event is logged, bodies only in debug."""
+    logger.warning("log-only mode: DSIEM_LOG_ONLY=true, %d events are logged and not forwarded", len(events))
     for event in events:
         envelope = hec_envelope(event, settings)
         if settings.debug:
@@ -299,20 +406,35 @@ def log_only(events: list[dict[str, Any]], settings: Settings) -> None:
 
 
 def forward(raw: bytes, settings: Settings, secrets: Any, session: Any) -> dict[str, Any]:
-    """Decode a connector batch and forward it. Returns the response document."""
+    """Decode a connector batch and forward it. Returns the response document.
+
+    Raises when the batch has to stay in the stream: configuration or vault
+    problems, an unreachable HEC, a refused token or a status other than
+    2xx/400/413.
+    """
     events = decode_body(raw)
     if settings.debug:
         logger.info("decoded %d events: %s", len(events), raw[:500])
     if not events:
         return {"status": "ok", "forwarded": 0}
-    url = read_secret(secrets, settings.hec_url_secret_ocid) if settings.hec_url_secret_ocid else ""
-    if not url or url.upper() == PLACEHOLDER:
+    if settings.log_only:
         log_only(events, settings)
         return {"status": "ok", "forwarded": 0, "mode": "log_only", "logged": len(events)}
-    token = read_secret(secrets, settings.hec_token_secret_ocid)
-    count = post_events(session, url, token, events, settings)
-    logger.info("forwarded %d events to the HEC", count)
-    return {"status": "ok", "forwarded": count}
+    url, token = hec_credentials(secrets, settings)
+    try:
+        count = post_events(session, url, token, events, settings)
+    except HecAuthError:
+        # A token rotated in the vault: read both secrets again, try once more.
+        logger.warning("HEC refused the token, reading the HEC secrets again")
+        forget_secrets(settings.hec_url_secret_ocid, settings.hec_token_secret_ocid)
+        url, token = hec_credentials(secrets, settings)
+        count = post_events(session, url, token, events, settings)
+    dropped = len(events) - count
+    logger.info("forwarded %d events to the HEC, %d rejected and dropped", count, dropped)
+    result: dict[str, Any] = {"status": "ok", "forwarded": count}
+    if dropped:
+        result["dropped"] = dropped
+    return result
 
 
 _RUNTIME: dict[str, Any] = {}
