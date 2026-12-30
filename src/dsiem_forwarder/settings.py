@@ -92,6 +92,7 @@ class Settings:
     recount_min_age_sec: int
     recount_max_pages: int
     recount_keep: int
+    recount_windows: int
     trail_check_sec: int
     trail_check_compartment: str
     trail_env_map: dict[str, str]
@@ -304,6 +305,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         recount_min_age_sec=r.integer("RECOUNT_MIN_AGE_SEC", 3600, 0, 2592000),
         recount_max_pages=r.integer("RECOUNT_MAX_PAGES", 25, 1, 10000),
         recount_keep=r.integer("RECOUNT_KEEP", 200, 1, 10000),
+        recount_windows=r.integer("RECOUNT_WINDOWS", 1, 1, 100),
         trail_check_sec=r.integer("TRAIL_CHECK_SEC", 86400, 0, 2592000),
         trail_check_compartment=r.ocid("TRAIL_CHECK_COMPARTMENT_OCID", source_compartment) or "",
         trail_env_map=env_map,

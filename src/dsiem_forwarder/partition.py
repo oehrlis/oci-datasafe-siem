@@ -140,6 +140,20 @@ def resolve(settings: Settings, targets: list[dict[str, Any]] | None) -> Partiti
     return Partition(mode, build_groups(owned, settings.filter_max_chars), names)
 
 
+def joined_targets(old: Partition, new: Partition) -> list[str]:
+    """Targets the new partition reads and the old one did not.
+
+    A whole-compartment group reads every target, so after one nothing joins; a switch to the whole compartment
+    adds every listed target the old explicit groups did not cover.
+    """
+    if any(g.whole_compartment for g in old.groups):
+        return []
+    before = set(old.target_ids)
+    if any(g.whole_compartment for g in new.groups):
+        return sorted(set(new.names) - before)
+    return sorted(set(new.target_ids) - before)
+
+
 def log_changes(old: Partition | None, new: Partition) -> None:
     """Log targets that joined or left, and warn about an empty partition."""
     if new.empty:

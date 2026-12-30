@@ -8,10 +8,10 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from . import __version__
-from .checks import RecountResult, classify_trail, pick_recount_window, recount
+from .checks import RecountResult, classify_trail, count_recount_windows, pick_recount_window, recount
 from .cloud import ApiError, CloudServices, WindowTooWide
 from .hec import BatchSender, HecClient, HecRejectSeries, ShutdownRequested
-from .partition import Partition, log_changes, resolve
+from .partition import Partition, build_groups, joined_targets, log_changes, resolve
 from .reading import AdaptiveWidth, iter_pages
 from .settings import Settings
 from .state import (
@@ -30,6 +30,7 @@ log = logging.getLogger("dsiem.forwarder")
 TASKS = ("pass", "partition_refresh", "recount", "trail_check", "heartbeat", "metrics", "log_export", "state_write")
 HISTORY_DAYS = 366
 INCONCLUSIVE_LIMIT = 4
+HORIZON_RULE = "horizon (no history)"
 
 
 class StartupError(Exception):
@@ -54,6 +55,15 @@ class Counters:
     def task_error(self, task: str) -> None:
         self.task_errors_total[task] += 1
         self.task_errors_interval[task] += 1
+
+
+@dataclass
+class CatchUp:
+    """Records of targets that joined the partition, in windows that were committed without them."""
+
+    targets: tuple[str, ...]
+    cursor: datetime
+    end: datetime
 
 
 class Forwarder:
@@ -109,6 +119,9 @@ class Forwarder:
         self._last_rejected = 0
         self._last_shipper_errors = 0
         self._in_heartbeat = False
+        self.fresh_start: str | None = None
+        self._partition_resolved_at: datetime | None = None
+        self.catch_up: CatchUp | None = None
 
     # ------------------------------------------------------------------ start-up
     def horizon(self) -> datetime:
@@ -127,13 +140,23 @@ class Forwarder:
             elif self.settings.start_from_history:
                 position, rule = self.horizon() - timedelta(days=HISTORY_DAYS), "start of retained history"
             else:
-                position, rule = self.horizon(), "horizon (no history)"
+                position, rule = self.horizon(), HORIZON_RULE
             state = ForwarderState(position=truncate_ms(position), forwarder=self.settings.worker_name)
             try:
                 self.state_store.save(state)
             except StateWriteFailed as exc:
                 raise StartupError(f"cannot write the initial state object: {exc}") from exc
-            log.info("no state object, starting fresh", extra={"rule": rule, "position": format_ts(state.position)})
+            self.fresh_start = rule
+            context = {"rule": rule, "position": format_ts(state.position), "object": self.state_store.name}
+            if rule == HORIZON_RULE:
+                # A lost or renamed state object looks exactly like this: every record before the horizon is skipped.
+                log.warning(
+                    "no state object and neither DSIEM_START_AT nor DSIEM_START_FROM_HISTORY; starting at the "
+                    "horizon, records collected before it are not read",
+                    extra=context,
+                )
+            else:
+                log.info("no state object, starting fresh", extra=context)
         else:
             log.info("state loaded", extra={"position": format_ts(state.position), "written_by": state.forwarder})
         self.state = state
@@ -141,6 +164,7 @@ class Forwarder:
             self.partition = self._resolve_partition()
         except ApiError as exc:
             raise StartupError(f"partition cannot be resolved at start-up: {exc}") from exc
+        self._partition_resolved_at = self.clock.now()
         log_changes(None, self.partition)
         s = self.settings
         log.info(
@@ -163,6 +187,13 @@ class Forwarder:
                 "custom_log": bool(s.log_ocid),
             },
         )
+        if s.partition_mode == "untagged" and not s.partition_claimed:
+            # Valid when no tag forwarder is enabled (the Terraform module then sets no claims), but a typo or a
+            # missing value next to a tag forwarder delivers that forwarder's records twice.
+            log.warning(
+                "DSIEM_PARTITION_MODE=untagged without DSIEM_PARTITION_CLAIMED reads every target like mode all; "
+                "set the values of the tag forwarders if there are any"
+            )
         if not (self.cloud.metrics and s.metrics_compartment):
             log.info("custom metrics disabled (DSIEM_METRICS_COMPARTMENT_OCID not set)")
         if s.recount_every_sec == 0:
@@ -170,6 +201,8 @@ class Forwarder:
         if s.trail_check_sec == 0:
             log.info("audit trail health check disabled (DSIEM_TRAIL_CHECK_SEC=0)")
         self.tick(force=True)
+        if self.fresh_start == HORIZON_RULE:
+            self._send_notice("fresh_start_at_horizon", {"position": format_ts(state.position)})
 
     def _resolve_partition(self) -> Partition:
         s = self.settings
@@ -194,8 +227,88 @@ class Forwarder:
             self.counters.task_error("partition_refresh")
             log.error("target listing failed; the previous partition stays in force", extra={"error": str(exc)})
             return
-        log_changes(self.partition, new)
+        old, resolved_before = self.partition, self._partition_resolved_at
+        self._partition_resolved_at = self.clock.now()
+        log_changes(old, new)
         self.partition = new
+        if old is not None and resolved_before is not None:
+            joined = joined_targets(old, new)
+            if joined:
+                self._schedule_catch_up(joined, resolved_before)
+
+    def _schedule_catch_up(self, joined: list[str], resolved_before: datetime) -> None:
+        """Plan a re-read of committed windows for targets that joined since the previous resolution.
+
+        A target that joined after ``resolved_before`` has its records collected after that moment; the settle
+        delay is the margin. Everything up to the committed position was read without it.
+        """
+        assert self.state is not None and self.partition is not None
+        start = truncate_ms(resolved_before - timedelta(seconds=self.settings.settle_delay_sec))
+        end = self.state.position
+        targets = set(joined)
+        if self.catch_up is not None:
+            targets |= set(self.catch_up.targets)
+            start, end = min(start, self.catch_up.cursor), max(end, self.catch_up.end)
+        names = sorted(self.partition.names.get(t, t) for t in joined)
+        if start >= end:
+            log.info("partition gained targets; no committed window to catch up", extra={"joined": names})
+            return
+        self.catch_up = CatchUp(tuple(sorted(targets)), start, end)
+        # If the process stops before the catch-up completes, the operator rewinds with state-set to "from".
+        log.warning(
+            "partition gained targets; re-reading their records in committed windows before the next pass",
+            extra={"joined": names, "target_ids": sorted(joined), "from": format_ts(start), "to": format_ts(end)},
+        )
+
+    def run_catch_up(self) -> bool:
+        """Deliver the pending catch-up at least once. Returns False when it failed and must be retried."""
+        assert self.catch_up is not None
+        s = self.settings
+        catch_up = self.catch_up
+        groups = build_groups(catch_up.targets, s.filter_max_chars)
+        delivered_before = self.sender.counters.accepted
+        while catch_up.cursor < catch_up.end:
+            start = catch_up.cursor
+            end = min(start + timedelta(seconds=self.width.value), catch_up.end)
+            read = 0
+            try:
+                for group in groups:
+                    pages = iter_pages(
+                        self.cloud.audit, s.source_compartment, group, start, end, s.page_limit, self._check_stop
+                    )
+                    for records in pages:
+                        read += len(records)
+                        for record in records:
+                            self.sender.add(self.audit_envelope(record), record)
+                self.sender.flush()
+            except (ShutdownRequested, HecRejectSeries):
+                self.sender.discard()
+                raise
+            except WindowTooWide as exc:
+                self.sender.discard()
+                if self.width.value > self.width.minimum:
+                    self.width.halve()
+                    continue
+                self.counters.task_error("pass")
+                log.error("catch-up failed at the minimum window width", extra={"error": str(exc)})
+                return False
+            except (ApiError, ParkFailed) as exc:
+                self.sender.discard()
+                self.counters.task_error("pass")
+                log.error(
+                    "catch-up failed; retried before the next pass",
+                    extra={"window": [format_ts(catch_up.cursor), format_ts(end)], "error": str(exc)},
+                )
+                return False
+            finally:
+                self.counters.read_total += read
+            catch_up.cursor = end
+        self.catch_up = None
+        log.info(
+            "catch-up complete",
+            extra={"targets": len(catch_up.targets), "delivered": self.sender.counters.accepted - delivered_before},
+        )
+        return True
 
     # ------------------------------------------------------------------ main loop
     def run(self) -> None:
@@ -206,6 +319,9 @@ class Forwarder:
             if s.partition_mode != "all" and pass_started - self._last_refresh >= s.target_refresh_sec:
                 self.refresh_partition()
             try:
+                if self.catch_up is not None and not self.run_catch_up():
+                    self._wait_until(pass_started + s.poll_gap_sec)
+                    continue
                 outcome = self.run_pass()
             except ShutdownRequested:
                 log.info("stop requested during a pass; window not committed")
@@ -283,6 +399,15 @@ class Forwarder:
             raise
         except WindowTooWide as exc:
             self.sender.discard()
+            if self.width.value <= self.width.minimum:
+                # Halving cannot help any more; retrying at once would query the API in a tight loop.
+                self.counters.task_error("pass")
+                log.error(
+                    "Data Safe asks for a smaller time window at the minimum width; pass failed, retried after the "
+                    "poll gap. Narrow the partition or lower DSIEM_WINDOW_MIN_SEC",
+                    extra={"window": [format_ts(position), format_ts(end)], "error": str(exc)},
+                )
+                return "failed"
             self.width.halve()
             log.warning(
                 "Data Safe asked for a smaller time window; width halved",
@@ -425,21 +550,50 @@ class Forwarder:
 
     # ------------------------------------------------------------------ recount
     def run_recount(self) -> None:
+        """Recount up to ``DSIEM_RECOUNT_WINDOWS`` closed windows, newest first, and report the coverage."""
         assert self.state is not None and self.partition is not None
         s = self.settings
         if self.partition.empty:
             log.debug("recount skipped: empty partition")
             return
-        window = pick_recount_window(
-            self.state.windows, self.clock.now(), s.recount_min_age_sec, self.partition.fingerprint, self.recount_done
+        now = self.clock.now()
+        eligible = count_recount_windows(
+            self.state.windows, now, s.recount_min_age_sec, self.partition.fingerprint, self.recount_done
         )
-        if window is None:
+        checked = 0
+        late = 0
+        for _ in range(s.recount_windows):
+            window = pick_recount_window(
+                self.state.windows, now, s.recount_min_age_sec, self.partition.fingerprint, self.recount_done
+            )
+            if window is None:
+                break
+            checked += 1
+            coverage = f"{checked} of {eligible} windows"
+            result = self._recount_window(window, coverage)
+            if result is None:
+                return
+            if result.result == "late":
+                late += result.difference
+        if checked == 0:
             skipped = [w for w in self.state.windows if w.partition != self.partition.fingerprint]
             if skipped:
                 log.debug("recount skips windows read with another partition", extra={"count": len(skipped)})
             self.recount_last = RecountResult("nothing")
             self._publish_late(0)
             return
+        log.info(
+            "recount coverage",
+            extra={"windows_checked": checked, "windows_not_yet_checked": eligible - checked, "late": late},
+        )
+        if late and self.recount_last is not None:
+            self.recount_last = RecountResult("late", late, self.recount_last.window, self.recount_last.counted)
+        self._publish_late(late)
+
+    def _recount_window(self, window: WindowRecord, coverage: str) -> RecountResult | None:
+        """Recount one window; None when the API call failed (task error)."""
+        s = self.settings
+        assert self.partition is not None
         self.recount_done.add((window.start, window.end))
         try:
             result = recount(
@@ -448,9 +602,14 @@ class Forwarder:
         except ApiError as exc:
             self.counters.task_error("recount")
             log.error("recount failed", extra={"error": str(exc)})
-            return
+            return None
         self.recount_last = result
-        context = {"window": [window.start, window.end], "stored": window.count, "counted": result.counted}
+        context = {
+            "window": [window.start, window.end],
+            "stored": window.count,
+            "counted": result.counted,
+            "coverage": coverage,
+        }
         if result.result == "late":
             log.warning(
                 "late records found in a closed window; consider a longer DSIEM_SETTLE_DELAY_SEC and rewind with "
@@ -470,7 +629,7 @@ class Forwarder:
                 self.inconclusive_streak = 0
         else:
             self.inconclusive_streak = 0
-        self._publish_late(result.difference if result.result == "late" else 0)
+        return result
 
     def _publish_late(self, value: int) -> None:
         self._late_value = value
@@ -615,7 +774,19 @@ class Forwarder:
             "task_errors": dict(self.counters.task_errors_total),
             "log_dropped": self.shipper.dropped if self.shipper is not None else 0,
             "time_missing_total": self.counters.time_missing_total,
+            "fresh_start": self.fresh_start,
+            "catch_up_targets": len(self.catch_up.targets) if self.catch_up else 0,
         }
+
+    def _send_notice(self, notice: str, fields: dict[str, Any]) -> None:
+        """One forwarder notice (sourcetype notice), single attempt like the heartbeat."""
+        s = self.settings
+        event = {"notice": notice, "dsiem_env": s.environment, "dsiem_forwarder": s.worker_name, "stack": s.stack_name}
+        event.update(fields)
+        result = self.sender.send_once(self._envelope(s.sourcetype_notice, event, self.clock.now()))
+        if not result.accepted:
+            context = {"notice": notice, "hec_status": result.status, "hec_body": result.text[:300]}
+            log.warning("notice not delivered", extra=context)
 
     def _send_heartbeat(self) -> None:
         event = self.heartbeat_event()
