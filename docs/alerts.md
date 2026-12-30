@@ -65,10 +65,10 @@ it before the first POST. How the function reacts to the HEC:
 
 | HEC reply | Reaction |
 | --- | --- |
-| 2xx | Batch delivered |
+| 200 with the body `{"code": 0}` | Batch delivered (the same rule as the forwarder) |
 | 400, 413 | The batch is split in halves until the rejected single events are found; each is dropped with an error line in the invoke log (`eventID`, `eventType`, status, HEC reply - never the token), the rest is delivered |
 | 401, 403 | The cached HEC secrets are dropped and read again once (token rotated in the vault); a second refusal fails the invocation |
-| 429, 5xx, any other status, connection error | The invocation fails, the connector retries the batch |
+| 429, 5xx, any other status, another 2xx, a 200 without success code (proxy or portal page), a redirect (never followed), connection error | The invocation fails, the connector retries the batch |
 
 A dropped event is lost for the SIEM: search the invoke log for `HEC rejected event` after a format or index change.
 A wrong `hec_index` makes the HEC reject every event with 400, so every event is dropped with an error line.
