@@ -107,9 +107,10 @@ class FakeStore:
         current = self.objects.get(name)
         if self.force_conflict:
             raise PreconditionFailed("412 PreconditionFailed")
+        # Same semantics as OciObjectStore.put: an empty condition is no condition.
         if if_none_match == "*" and current is not None:
             raise PreconditionFailed("412 object exists")
-        if if_match is not None and (current is None or current[1] != if_match):
+        if if_match and (current is None or current[1] != if_match):
             raise PreconditionFailed("412 etag mismatch")
         self.version += 1
         etag = f"etag-{self.version}"

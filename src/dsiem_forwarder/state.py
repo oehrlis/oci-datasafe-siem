@@ -54,10 +54,15 @@ class ForwarderState:
     windows: list[WindowRecord] = field(default_factory=list)
     written_at: str | None = None
 
-    def to_bytes(self, written_at: datetime) -> bytes:
-        payload = {
+    def to_bytes(self, written_at: datetime, instance: str | None = None) -> bytes:
+        payload: dict[str, Any] = {
             "schema": SCHEMA_VERSION,
             "forwarder": self.forwarder,
+        }
+        if instance:
+            # Random per process: two instances with the same worker name never write identical bytes.
+            payload["instance"] = instance
+        payload |= {
             "written_at": format_ts(written_at),
             "position": format_ts(self.position),
             "delivered_total": self.delivered_total,
@@ -101,6 +106,7 @@ class StateStore:
         self.clock = clock
         self.stop = stop
         self.etag: str | None = None
+        self.instance = os.urandom(4).hex()
 
     def load(self) -> ForwarderState | None:
         found = self.store.get(self.name)
@@ -108,22 +114,29 @@ class StateStore:
             self.etag = None
             return None
         data, etag = found
+        if not etag:
+            # Without an ETag the next write cannot be conditional and the second-writer guard is gone.
+            raise ApiError(f"state object {self.name} was read without an ETag; conditional writes are impossible")
         state = ForwarderState.from_bytes(data)
         self.etag = etag
         return state
 
     def save(self, state: ForwarderState) -> None:
-        """Write conditionally; 412 raises ``StateConflict`` without retry."""
-        data = state.to_bytes(self.clock.now())
+        """Write conditionally; 412 raises ``StateConflict`` without retry, unless our own write was applied."""
+        data = state.to_bytes(self.clock.now(), self.instance)
         delay = 1.0
         for attempt in range(1, WRITE_ATTEMPTS + 1):
             try:
                 if self.etag is None:
-                    self.etag = self.store.put(self.name, data, if_none_match="*")
+                    etag = self.store.put(self.name, data, if_none_match="*")
                 else:
-                    self.etag = self.store.put(self.name, data, if_match=self.etag)
-                return
+                    etag = self.store.put(self.name, data, if_match=self.etag)
             except PreconditionFailed as exc:
+                if self._own_write_applied(data):
+                    log.warning(
+                        "state write already applied by an earlier attempt; continuing", extra={"attempt": attempt}
+                    )
+                    return
                 raise StateConflict(
                     f"state object {self.name} was written by another process ({exc}); stopping"
                 ) from exc
@@ -132,6 +145,27 @@ class StateStore:
                 if attempt == WRITE_ATTEMPTS or self.clock.sleep(delay, self.stop):
                     raise StateWriteFailed(str(exc)) from exc
                 delay = min(delay * 2, 30.0)
+                continue
+            if not etag:
+                raise StateWriteFailed(f"state object {self.name} written, but the store returned no ETag")
+            self.etag = etag
+            return
+
+    def _own_write_applied(self, data: bytes) -> bool:
+        """After a 412: True when the stored object is byte-identical to our write (a retry after a lost answer).
+
+        The payload carries the random ``instance`` of this process, so another writer cannot produce the same
+        bytes, even with the same worker name and clock.
+        """
+        try:
+            found = self.store.get(self.name)
+        except ApiError as exc:
+            log.warning("state object cannot be read after a 412", extra={"error": str(exc)})
+            return False
+        if found is None or found[0] != data or not found[1]:
+            return False
+        self.etag = found[1]
+        return True
 
 
 def rejected_object_name(prefix: str, moment: datetime) -> str:
