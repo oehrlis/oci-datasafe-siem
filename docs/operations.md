@@ -15,6 +15,21 @@ which is expected (the state lives in the bucket).
 with exit code 2 otherwise; a declined confirmation ends with exit code 1 (not applied). The plan file is removed
 on every exit.
 
+## State
+
+- **Secrets outside Terraform are the default.** Create the HEC URL and token secrets in the Vault by hand or with
+  a separate, restricted process and pass their OCIDs (`hec_url_secret_ocid`, `hec_token_secret_ocid`). The
+  Terraform state then holds secret OCIDs only, never a secret value.
+- **`create_secrets = true` puts the HEC URL and token into the state** (base64 in the secret resources) and into
+  every saved plan file. `sensitive` only hides them in the console output. Use it for a lab, or only together with
+  a remote backend that is encrypted and readable by the deploying group alone.
+- **Local state by default.** The example roots have no backend, so the state is a `terraform.tfstate` next to the
+  root module. Beyond a lab use a remote backend in a private, versioned Object Storage bucket created outside this
+  stack; `terraform/examples/forwarder/main.tf` carries a commented `backend "oci"` block (Terraform >= 1.12, older
+  versions use the S3-compatible API).
+- **Outputs.** `forwarder_environment` is a sensitive output (`extra_env` is free-form); read it with
+  `terraform output -json forwarder_environment`.
+
 ## Check that it runs
 
 ```bash

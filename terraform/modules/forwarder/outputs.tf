@@ -41,8 +41,9 @@ output "alarm_ids" {
 }
 
 output "forwarder_environment" {
-  description = "Environment each instance received (secret OCIDs only, no secret values)."
+  description = "Environment each instance received (secret OCIDs only, no secret values). Sensitive because extra_env is free-form: read it with terraform output -json."
   value       = local.environment
+  sensitive   = true
 }
 
 output "display_names" {

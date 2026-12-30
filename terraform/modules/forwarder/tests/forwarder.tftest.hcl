@@ -29,7 +29,7 @@ variables {
   availability_domain        = "AD-1"
   service_cidr_label         = "all-zrh-services-in-oracle-services-network"
   hec_egress_cidr            = "192.0.2.10/32"
-  image_url                  = "zrh.ocir.io/examplens/dsiem-forwarder@sha256:0000"
+  image_url                  = "zrh.ocir.io/examplens/dsiem-forwarder@sha256:0000000000000000000000000000000000000000000000000000000000000000"
   create_secrets             = true
   vault_ocid                 = "ocid1.vault.oc1..example"
   key_ocid                   = "ocid1.key.oc1..example"
@@ -128,6 +128,106 @@ run "two_whole_compartment_forwarders_are_rejected" {
   }
 
   expect_failures = [var.forwarders]
+}
+
+# INV-7: no public IP on any container instance, no public bucket or repository.
+run "inv7_nothing_is_public" {
+  command = apply
+
+  variables {
+    create_ocir_repository = true
+  }
+
+  assert {
+    condition = length(oci_container_instances_container_instance.forwarder) == 2 && alltrue(flatten([
+      for ci in oci_container_instances_container_instance.forwarder : [for v in ci.vnics : v.is_public_ip_assigned == false]
+    ]))
+    error_message = "Every container instance VNIC must have is_public_ip_assigned = false."
+  }
+
+  assert {
+    condition     = oci_objectstorage_bucket.state.access_type == "NoPublicAccess"
+    error_message = "The state bucket must be NoPublicAccess."
+  }
+
+  assert {
+    condition     = alltrue([for r in oci_artifacts_container_repository.forwarder : r.is_public == false])
+    error_message = "The OCIR repository must be private."
+  }
+}
+
+run "image_must_be_pinned_by_digest" {
+  command = plan
+
+  variables {
+    image_url = "zrh.ocir.io/examplens/dsiem-forwarder:latest"
+  }
+
+  expect_failures = [var.image_url]
+}
+
+run "short_digest_is_rejected" {
+  command = plan
+
+  variables {
+    image_url = "zrh.ocir.io/examplens/dsiem-forwarder@sha256:0000"
+  }
+
+  expect_failures = [var.image_url]
+}
+
+run "hec_token_in_extra_env_is_rejected" {
+  command = plan
+
+  variables {
+    forwarders = {
+      fwd = { environment_label = "lab", extra_env = { DSIEM_HEC_TOKEN = "do-not-leak-token-value" } }
+    }
+  }
+
+  expect_failures = [var.forwarders]
+}
+
+run "hec_url_in_extra_env_is_rejected" {
+  command = plan
+
+  variables {
+    forwarders = {
+      fwd = { environment_label = "lab", extra_env = { DSIEM_HEC_URL = "https://hec.example.com:8088" } }
+    }
+  }
+
+  expect_failures = [var.forwarders]
+}
+
+run "hec_egress_to_the_internet_is_rejected" {
+  command = plan
+
+  variables {
+    hec_egress_cidr = "0.0.0.0/0"
+  }
+
+  expect_failures = [var.hec_egress_cidr]
+}
+
+run "hec_egress_must_be_a_cidr" {
+  command = plan
+
+  variables {
+    hec_egress_cidr = "hec.example.com"
+  }
+
+  expect_failures = [var.hec_egress_cidr]
+}
+
+run "hec_port_out_of_range_is_rejected" {
+  command = plan
+
+  variables {
+    hec_port = 70000
+  }
+
+  expect_failures = [var.hec_port]
 }
 
 run "missing_secrets_are_rejected" {
