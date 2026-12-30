@@ -47,6 +47,16 @@ def pick_recount_window(
     return None
 
 
+def count_recount_windows(
+    windows: list[WindowRecord], now: datetime, min_age_sec: int, fingerprint: str, done: set[tuple[str, str]]
+) -> int:
+    """Number of windows ``pick_recount_window`` could still return: the denominator of the recount coverage."""
+    limit = now - timedelta(seconds=min_age_sec)
+    return sum(
+        1 for w in windows if (w.start, w.end) not in done and parse_ts(w.end) <= limit and w.partition == fingerprint
+    )
+
+
 def recount(
     api: AuditApi,
     compartment_id: str,

@@ -15,7 +15,7 @@ Collector (HEC).
 | --- | --- | --- |
 | `oci:datasafe:audit` | forwarder (`src/dsiem_forwarder/`) | One Data Safe audit record, camelCase field names of the REST API (`auditEventTime`, `timeCollected`, `targetName`, `dbUser`, ...) |
 | `oci:datasafe:forwarder` | forwarder | Heartbeat: position, horizon, lag, counters, partition |
-| `oci:datasafe:notice` | forwarder | Audit trail health: `trail_free_limit_stop`, `trail_not_started`, `trail_stopped` |
+| `oci:datasafe:notice` | forwarder | Audit trail health: `trail_free_limit_stop`, `trail_not_started`, `trail_stopped`; start without state object at the horizon: `fresh_start_at_horizon` |
 | `oci:datasafe:alert` | alert function (`functions/alert-forwarder/`) | Data Safe alert (OCI Event `generateauditalert`) |
 | `oci:datasafe:event` | alert function | Other Data Safe OCI Events: assessment drift, control-plane changes, free limit warning (`auditcollectionwarning`) |
 

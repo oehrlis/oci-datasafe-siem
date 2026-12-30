@@ -14,7 +14,6 @@ from .cloud import ApiError, CloudServices, PreconditionFailed, WindowTooWide
 from .settings import Settings
 from .timefmt import format_ts
 
-AUTH_CHOICES = ("resource", "instance", "config")
 _SMALLER_WINDOW = re.compile(r"(smaller|narrow|reduce|shorter|too (large|wide|long|many))", re.IGNORECASE)
 
 
@@ -188,7 +187,10 @@ class OciObjectStore:
             raise _api_error(exc, f"put_object {name}") from exc
         except _CALL_ERRORS as exc:
             raise _api_error(exc, f"put_object {name}") from exc
-        return response.headers.get("etag", "")
+        etag = response.headers.get("etag", "")
+        if not etag and (if_match or if_none_match):
+            raise ApiError(f"put_object {name}: no ETag in the response; the next conditional write is impossible")
+        return etag
 
     def list(self, prefix: str) -> list[str]:
         names: list[str] = []
@@ -197,14 +199,20 @@ class OciObjectStore:
             kwargs: dict[str, Any] = {"prefix": prefix}
             if start:
                 kwargs["start"] = start
-            response = self.client.list_objects(self.namespace, self.bucket, **kwargs)
+            try:
+                response = self.client.list_objects(self.namespace, self.bucket, **kwargs)
+            except _CALL_ERRORS as exc:
+                raise _api_error(exc, f"list_objects {prefix}") from exc
             names.extend(obj.name for obj in response.data.objects)
             start = response.data.next_start_with
             if not start:
                 return names
 
     def delete(self, name: str) -> None:
-        self.client.delete_object(self.namespace, self.bucket, name)
+        try:
+            self.client.delete_object(self.namespace, self.bucket, name)
+        except _CALL_ERRORS as exc:
+            raise _api_error(exc, f"delete_object {name}") from exc
 
 
 class OciMetrics:

@@ -2,33 +2,17 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 from collections import Counter
 from collections.abc import Sequence
 from datetime import date, timedelta
 from typing import Any
 
+from dsiem_forwarder.envelope import audit_envelope
 from dsiem_forwarder.hec import HecClient, encode_event
-from dsiem_forwarder.timefmt import epoch_seconds, parse_ts
 
 from . import common
 from .state_show import state_args
-
-
-def envelope(record: dict[str, Any], environment: str, sourcetype: str, index: str | None) -> dict[str, Any]:
-    """Same envelope as the forwarder builds for an audit record."""
-    event = dict(record)
-    event.setdefault("dsiem_env", environment)
-    result: dict[str, Any] = {}
-    with contextlib.suppress(KeyError, ValueError):
-        result["time"] = epoch_seconds(parse_ts(str(record["auditEventTime"])))
-    if record.get("targetName"):
-        result["host"] = record["targetName"]
-    result.update({"source": f"oci:datasafe:{environment}", "sourcetype": sourcetype, "event": event})
-    if index:
-        result["index"] = index
-    return result
 
 
 def day_prefixes(prefix: str, start: date, end: date) -> list[str]:
@@ -88,7 +72,9 @@ def main(argv: Sequence[str] | None = None, store: common.ToolStore | None = Non
             by_status[status] += 1
             row = {"object": name, "status": status, "id": parked.get("record", {}).get("id")}
             if args.resend:
-                payload = envelope(parked["record"], args.environment, args.sourcetype, args.index)
+                payload = audit_envelope(
+                    parked["record"], args.environment, args.sourcetype, args.index, parked.get("forwarder")
+                )
                 if not sending:
                     row["action"] = f"would send {len(encode_event(payload))} bytes"
                 else:

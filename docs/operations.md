@@ -47,7 +47,7 @@ task errors.
 
 | Alarm | Meaning | Action |
 | --- | --- | --- |
-| `alive` | No heartbeat metric for 15 minutes | Container instance state and log; exit code 2, 3 or 4 needs a fix, not a restart |
+| `alive` | No heartbeat metric for 15 minutes | Container instance state and log; exit code 2, 3 or 4 needs a fix, not a restart. Exit code 3 with "rejects a series of records": check HEC index, endpoint and HEC state, then restart; the position was kept |
 | `lag` | Position falls behind the horizon | See "Tuning" in [configuration.md](configuration.md) |
 | `errors` | Task errors (dimension `task`) | Forwarder log; `pass` errors repeat the window automatically |
 | `late` | Recount found late records | Raise the settle delay; rewind the affected range with `state-set` |

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,7 +15,7 @@ from dsiem_forwarder import __version__
 from dsiem_forwarder.jsonlog import LogShipper
 from dsiem_forwarder.ocicloud import _api_error, to_rest_dict
 from dsiem_forwarder.partition import tag_value
-from dsiem_forwarder.settings import ConfigError, load_settings
+from dsiem_forwarder.settings import ConfigError, load_settings, log_level_from
 from dsiem_forwarder.state import ForwarderState, StateConflict, StateFormatError, StateStore, StateWriteFailed
 from dsiem_forwarder.timefmt import StopSignal, format_ts, parse_ts
 
@@ -44,12 +43,19 @@ def test_boolean_words(word, expected):
         ({"DSIEM_TRAIL_ENV_MAP": "[1]"}, "TRAIL_ENV_MAP"),
         ({"DSIEM_PARTITION_CLAIMED": "a"}, "only valid with"),
         ({"DSIEM_ENVIRONMENT_ALLOWED": "Prod"}, "does not match"),
+        ({"DSIEM_LOG_LEVEL": "TRACE"}, "LOG_LEVEL"),
     ],
 )
 def test_config_problems(overrides, fragment):
     with pytest.raises(ConfigError) as info:
         load_settings(base_env(**overrides))
     assert fragment in " ".join(info.value.problems)
+
+
+def test_log_level_has_one_source():
+    assert log_level_from({"DSIEM_LOG_LEVEL": " debug "}) == "DEBUG"
+    assert log_level_from({"DSIEM_LOG_LEVEL": "TRACE"}) == "INFO"  # reported by load_settings, not here
+    assert load_settings(base_env(DSIEM_LOG_LEVEL="warning")).log_level == "WARNING"
 
 
 def test_defaults():
@@ -130,11 +136,9 @@ def test_log_shipper_counts_failures():
     def broken(_lines):
         raise OSError("down")
 
+    # Without the background thread: no wall-clock polling, no dependency on runner speed.
     shipper = LogShipper(broken, "f")
-    shipper.start()
     shipper.offer("x")
-    deadline = time.monotonic() + 7
-    while shipper.errors == 0 and time.monotonic() < deadline:
-        time.sleep(0.05)
+    shipper.offer("y")
     shipper.flush_and_stop(1.0)
-    assert shipper.errors >= 1 and shipper.dropped >= 1
+    assert shipper.errors == 1 and shipper.dropped == 2
