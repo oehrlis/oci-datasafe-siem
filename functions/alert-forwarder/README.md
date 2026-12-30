@@ -7,8 +7,8 @@ Splunk HEC. Deployed by `terraform/modules/alerts`; configuration, IAM and check
 | File | Purpose |
 | --- | --- |
 | `func.py` | The function: decode the Service Connector batch, enrich, post to the HEC |
-| `func.yaml` | fn CLI metadata (role name only, no region or environment) |
-| `Dockerfile` | Image, base images pinned by digest |
+| `Dockerfile` | Image, base images pinned by digest, packages installed with `--require-hashes` |
 | `requirements.txt`, `constraints.txt` | Direct dependencies and the pinned closure from the built image |
+| `requirements.lock` | Hashed lock for the image build, generated with `make lock` (not by hand) |
 
 Tests: `tests/test_alert_forwarder.py` (offline, no OCI SDK calls). Image: `make build-alert`.
