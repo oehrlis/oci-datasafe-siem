@@ -15,6 +15,14 @@ which is expected (the state lives in the bucket).
 with exit code 2 otherwise; a declined confirmation ends with exit code 1 (not applied). The plan file is removed
 on every exit.
 
+`tf-deploy --destroy` plans a destroy and asks for the word `destroy`. With `--yes` it additionally needs
+`--confirm-destroy <stack directory name>` (for `--stack terraform/examples/forwarder`: `forwarder`) and is refused
+with exit code 2 without it.
+
+`image-build` takes the tag from `VERSION` (missing or empty is an error, exit code 3) and reads the digest from the
+build's own metadata file. `--dry-run` checks the Containerfiles and the context and prints the exact commands; it
+names the checks it skips (docker, buildx, registry login).
+
 ## Check that it runs
 
 ```bash

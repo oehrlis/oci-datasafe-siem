@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -209,3 +210,203 @@ def test_hec_smoke_against_sink(sink, capsys):
     assert code == 0 and result["ok"]
     assert sink.events()[0]["event"]["marker"] == result["marker"]
     assert hec_smoke.main(["--url", sink.url, "--token", "wrong", "--insecure"]) == 1
+
+
+# bash wrappers with stub terraform / docker ---------------------------------------------------------------
+STUB_TERRAFORM = """#!/usr/bin/env bash
+echo "$*" >>"${STUB_LOG}"
+for a in "$@"; do
+    case "${a}" in
+        -out=*) echo plan >"${a#-out=}" ;;
+        show) echo '{"resource_changes":[{"change":{"actions":["create"]}}]}' ;;
+    esac
+done
+"""
+
+STUB_DOCKER = """#!/usr/bin/env bash
+echo "$*" >>"${STUB_LOG}"
+while [[ $# -gt 0 ]]; do
+    [[ "$1" == "--metadata-file" ]] && printf '{"containerimage.digest": "%s"}' "${STUB_DIGEST:-}" >"$2"
+    shift
+done
+"""
+
+DIGEST = "sha256:" + "ab" * 32
+
+
+@pytest.fixture
+def stubs(tmp_path):
+    """A PATH with stub terraform and docker, their call log and a private TMPDIR."""
+    bin_dir = tmp_path / "stubs"
+    bin_dir.mkdir()
+    for name, text in (("terraform", STUB_TERRAFORM), ("docker", STUB_DOCKER)):
+        (bin_dir / name).write_text(text)
+        (bin_dir / name).chmod(0o755)
+    tmp = tmp_path / "tmp"
+    tmp.mkdir()
+    log = tmp_path / "calls.log"
+    env = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "STUB_LOG": str(log),
+        "STUB_DIGEST": DIGEST,
+        "TMPDIR": str(tmp),
+    }
+
+    class Stubs:
+        def __init__(self) -> None:
+            self.env, self.tmp, self.log = env, tmp, log
+
+        def calls(self) -> list[str]:
+            return log.read_text().splitlines() if log.exists() else []
+
+    return Stubs()
+
+
+def run_script(script: Path, args: list[str], stubs, stdin=subprocess.DEVNULL) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["/bin/bash", str(script), *args], capture_output=True, text=True, check=False, env=stubs.env, stdin=stdin
+    )
+
+
+@pytest.fixture
+def stack(tmp_path):
+    path = tmp_path / "forwarder"
+    path.mkdir()
+    return path
+
+
+TF_DEPLOY = ROOT / "bin" / "tf-deploy"
+IMAGE_BUILD = ROOT / "bin" / "image-build"
+
+
+def test_tf_deploy_dry_run_never_applies_and_removes_the_plan(stubs, stack):
+    result = run_script(TF_DEPLOY, ["--stack", str(stack), "--dry-run"], stubs)
+    assert result.returncode == 0, result.stderr
+    assert any(" plan " in f" {c} " for c in stubs.calls())
+    assert not any(" apply " in f" {c} " for c in stubs.calls())
+    assert list(stubs.tmp.iterdir()) == []
+
+
+def test_tf_deploy_yes_applies_exits_0_and_removes_the_plan(stubs, stack):
+    result = run_script(TF_DEPLOY, ["--stack", str(stack), "--yes"], stubs)
+    assert result.returncode == 0, result.stderr
+    assert "OK: applied" in result.stdout
+    assert any(" apply " in f" {c} " for c in stubs.calls())
+    assert list(stubs.tmp.iterdir()) == []
+
+
+def test_tf_deploy_without_terminal_exits_2_before_any_terraform_call(stubs, stack):
+    result = run_script(TF_DEPLOY, ["--stack", str(stack)], stubs)
+    assert result.returncode == 2 and "no terminal" in result.stderr
+    assert stubs.calls() == []
+
+
+def test_tf_deploy_declined_confirmation_exits_1_and_does_not_apply(stubs, stack):
+    pty = pytest.importorskip("pty")  # needs a pseudo terminal: not available on every platform
+    master, slave = pty.openpty()
+    try:
+        proc = subprocess.Popen(
+            ["/bin/bash", str(TF_DEPLOY), "--stack", str(stack)],
+            stdin=slave,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=stubs.env,
+        )
+        os.write(master, b"no\n")
+        _out, err = proc.communicate(timeout=30)
+    finally:
+        os.close(master)
+        os.close(slave)
+    assert proc.returncode == 1, err
+    assert "not applied" in err
+    assert not any(" apply " in f" {c} " for c in stubs.calls())
+
+
+def test_tf_deploy_destroy_adds_the_flag_and_names_destroy(stubs, stack):
+    result = run_script(TF_DEPLOY, ["--stack", str(stack), "--destroy", "--dry-run"], stubs)
+    assert result.returncode == 0, result.stderr
+    assert any(" plan " in f" {c} " and " -destroy" in c for c in stubs.calls())
+    assert "DESTROY" in result.stdout
+
+
+def test_tf_deploy_destroy_yes_needs_the_stack_name(stubs, stack):
+    refused = run_script(TF_DEPLOY, ["--stack", str(stack), "--destroy", "--yes"], stubs)
+    assert refused.returncode == 2 and "--confirm-destroy forwarder" in refused.stderr
+    assert stubs.calls() == []
+    wrong = run_script(TF_DEPLOY, ["--stack", str(stack), "--destroy", "--yes", "--confirm-destroy", "other"], stubs)
+    assert wrong.returncode == 2 and stubs.calls() == []
+    ok = run_script(TF_DEPLOY, ["--stack", str(stack), "--destroy", "--yes", "--confirm-destroy", "forwarder"], stubs)
+    assert ok.returncode == 0, ok.stderr
+    assert "OK: destroyed" in ok.stdout
+    assert any(" apply " in f" {c} " for c in stubs.calls())
+
+
+def test_tf_deploy_confirm_destroy_without_destroy_is_a_usage_error(stubs, stack):
+    result = run_script(TF_DEPLOY, ["--stack", str(stack), "--confirm-destroy", "forwarder", "--dry-run"], stubs)
+    assert result.returncode == 2 and stubs.calls() == []
+
+
+def test_tf_deploy_usage_error_goes_to_stderr(stubs):
+    result = run_script(TF_DEPLOY, [], stubs)
+    assert result.returncode == 2 and result.stdout == "" and "Usage" in result.stderr
+
+
+@pytest.fixture
+def repo_copy(tmp_path):
+    """A minimal repository layout around a copy of bin/image-build (REPO_ROOT follows the script)."""
+    root = tmp_path / "repo"
+    (root / "bin").mkdir(parents=True)
+    (root / "tools" / "hec-sink").mkdir(parents=True)
+    script = root / "bin" / "image-build"
+    script.write_text(IMAGE_BUILD.read_text())
+    script.chmod(0o755)
+    (root / "Containerfile").write_text("FROM scratch\n")
+    (root / "tools" / "hec-sink" / "Containerfile").write_text("FROM scratch\n")
+    (root / "VERSION").write_text("1.2.3\n")
+    return root
+
+
+def test_image_build_dry_run_never_calls_docker_and_names_skipped_checks(stubs, repo_copy):
+    result = run_script(repo_copy / "bin" / "image-build", ["--registry", "r.example/ns", "--sink", "--dry-run"], stubs)
+    assert result.returncode == 0, result.stderr
+    assert stubs.calls() == []
+    assert "skipped checks" in result.stdout and "registry login" in result.stdout
+    assert (
+        "r.example/ns/dsiem-forwarder:1.2.3" in result.stdout
+        and "org.opencontainers.image.version=1.2.3" in result.stdout
+    )
+    assert "dsiem-hec-sink:1.2.3" in result.stdout
+
+
+@pytest.mark.parametrize("version", [None, "", "\n"])
+def test_image_build_missing_or_empty_version_exits_3(stubs, repo_copy, version):
+    if version is None:
+        (repo_copy / "VERSION").unlink()
+    else:
+        (repo_copy / "VERSION").write_text(version)
+    result = run_script(repo_copy / "bin" / "image-build", ["--registry", "r.example/ns", "--dry-run"], stubs)
+    assert result.returncode == 3 and "VERSION" in result.stderr
+    assert stubs.calls() == []
+
+
+def test_image_build_dry_run_checks_the_containerfile(stubs, repo_copy):
+    (repo_copy / "Containerfile").unlink()
+    result = run_script(repo_copy / "bin" / "image-build", ["--registry", "r.example/ns", "--dry-run"], stubs)
+    assert result.returncode == 3 and "Containerfile not found" in result.stderr
+
+
+def test_image_build_reads_the_digest_from_the_build_metadata(stubs, repo_copy):
+    result = run_script(repo_copy / "bin" / "image-build", ["--registry", "r.example/ns"], stubs)
+    assert result.returncode == 0, result.stderr
+    assert f"r.example/ns/dsiem-forwarder@{DIGEST}" in result.stdout
+    assert len(stubs.calls()) == 2 and "--metadata-file" in stubs.calls()[1]
+    assert list(stubs.tmp.iterdir()) == []
+
+
+@pytest.mark.parametrize("digest", ["", "latest", "sha256:abc", "sha256:" + "AB" * 32])
+def test_image_build_rejects_a_malformed_digest(stubs, repo_copy, digest):
+    stubs.env["STUB_DIGEST"] = digest
+    result = run_script(repo_copy / "bin" / "image-build", ["--registry", "r.example/ns"], stubs)
+    assert result.returncode == 3
+    assert "@" not in result.stdout
