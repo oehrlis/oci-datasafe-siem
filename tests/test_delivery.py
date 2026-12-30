@@ -23,6 +23,7 @@ from dsiem_forwarder.hec import (
     event_endpoint,
 )
 from dsiem_forwarder.timefmt import StopSignal, format_ts
+from dsiem_tools import rejected_list
 
 T0 = datetime(2026, 12, 1, 12, 0, 0, tzinfo=UTC)
 START = T0 - timedelta(minutes=10)
@@ -204,7 +205,27 @@ def test_main_exits_3_on_a_rejection_series_and_keeps_the_position(sink):
     assert state["position"] == format_ts(START)
 
 
-# partial acceptance (F-57) --------------------------------------------------------------------------------
+# one envelope for forwarder and rejected-list (F-22) ------------------------------------------------------
+def test_resent_record_gets_the_same_envelope_as_the_forwarder_builds(harness, sink_factory, sink):
+    poisoned = sink_factory(reject_field=("id", "rec-000003"))
+    audit = FakeAudit(records_in(START, 5))
+    h = harness(audit=audit, clock=FakeClock(T0), target_sink=poisoned, **start_at(DSIEM_HEC_INDEX="x"))
+    h.forwarder.start()
+    assert h.forwarder.run_pass() == "committed"
+    parked = h.store.names("dsiem/fwd-test/rejected/")
+    record = json.loads(h.store.objects[parked[0]][0])["record"]
+    expected = h.forwarder.audit_envelope(record)
+    args = ["--bucket", "b", "--prefix", "dsiem/fwd-test/", "--from", "2026-12-01", "--to", "2026-12-01"]
+    args += ["--resend", "--environment", "lab", "--index", "x"]
+    assert rejected_list.main(args, store=h.store, hec=HecClient(sink.url, TOKEN, 5, verify=False)) == 0
+    resent = sink.audit_events()
+    assert len(resent) == 1
+    resent[0].pop("_sink")
+    assert resent[0] == json.loads(json.dumps(expected))
+    assert resent[0]["event"]["dsiem_forwarder"] == "fwd-test"
+
+
+# partial acceptance (F-57)--------------------------------------------------------------------------------
 def test_partial_acceptance_delivers_every_record_at_least_once(harness, sink_factory):
     partial = sink_factory(reject_field=("id", "rec-000050"), partial_reject=True)
     records = records_in(START, 100)

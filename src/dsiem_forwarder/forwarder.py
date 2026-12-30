@@ -10,6 +10,7 @@ from typing import Any
 from . import __version__
 from .checks import RecountResult, classify_trail, count_recount_windows, pick_recount_window, recount
 from .cloud import ApiError, CloudServices, WindowTooWide
+from .envelope import audit_envelope
 from .hec import BatchSender, HecClient, HecRejectSeries, ShutdownRequested
 from .partition import Partition, build_groups, joined_targets, log_changes, resolve
 from .reading import AdaptiveWidth, iter_pages
@@ -504,24 +505,9 @@ class Forwarder:
     # ------------------------------------------------------------------ envelopes
     def audit_envelope(self, record: dict[str, Any]) -> dict[str, Any]:
         s = self.settings
-        event = dict(record)
-        event.setdefault("dsiem_env", s.environment)
-        event.setdefault("dsiem_forwarder", s.worker_name)
-        envelope: dict[str, Any] = {}
-        event_time = record.get("auditEventTime")
-        try:
-            if not event_time:
-                raise ValueError("missing")
-            envelope["time"] = epoch_seconds(parse_ts(str(event_time)))
-        except ValueError:
+        envelope = audit_envelope(record, s.environment, s.sourcetype_audit, s.hec_index, s.worker_name)
+        if "time" not in envelope:
             self.counters.time_missing_total += 1
-        if record.get("targetName"):
-            envelope["host"] = record["targetName"]
-        envelope["source"] = s.source
-        envelope["sourcetype"] = s.sourcetype_audit
-        if s.hec_index:
-            envelope["index"] = s.hec_index
-        envelope["event"] = event
         return envelope
 
     def _envelope(self, sourcetype: str, event: dict[str, Any], when: datetime) -> dict[str, Any]:
@@ -540,7 +526,7 @@ class Forwarder:
         now = self.clock.now()
         name = rejected_object_name(self.settings.state_prefix, now)
         try:
-            self.cloud.store.put(name, rejected_payload(record, status, response, now))
+            self.cloud.store.put(name, rejected_payload(record, status, response, now, self.settings.worker_name))
         except Exception as exc:
             raise ParkFailed(f"cannot park rejected record as {name}: {exc}") from exc
         log.warning(

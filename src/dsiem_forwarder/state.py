@@ -175,11 +175,16 @@ def rejected_object_name(prefix: str, moment: datetime) -> str:
     )
 
 
-def rejected_payload(record: dict[str, Any], status: int, response: str, moment: datetime) -> bytes:
-    payload = {
+def rejected_payload(
+    record: dict[str, Any], status: int, response: str, moment: datetime, forwarder: str | None = None
+) -> bytes:
+    payload: dict[str, Any] = {
         "rejected_at": format_ts(moment),
         "hec_status": status,
         "hec_response": response[:1000],
         "record": record,
     }
+    if forwarder:
+        # rejected-list --resend rebuilds the same envelope, dsiem_forwarder included.
+        payload["forwarder"] = forwarder
     return json.dumps(payload).encode("utf-8")

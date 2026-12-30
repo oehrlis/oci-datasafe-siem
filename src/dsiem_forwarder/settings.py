@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import urlparse
 
+from .envelope import hec_source
 from .timefmt import parse_ts
 
 PREFIX = "DSIEM_"
@@ -103,7 +104,7 @@ class Settings:
     @property
     def source(self) -> str:
         """HEC ``source`` value for every event of this forwarder."""
-        return f"oci:datasafe:{self.environment}"
+        return hec_source(self.environment)
 
 
 class _Reader:
