@@ -108,7 +108,7 @@ build_push() {
     local repo="$1" file="$2" context="$3" ref digest
     ref="${REGISTRY}/${repo}:${TAG}"
     local cmd=(docker buildx build --platform "${PLATFORMS}" -f "${file}" -t "${ref}"
-        --label "org.opencontainers.image.version=${TAG}" --metadata-file "${METADATA_FILE}" --push "${context}")
+        --build-arg "VERSION=${TAG}" --label "org.opencontainers.image.version=${TAG}" --metadata-file "${METADATA_FILE}" --push "${context}")
     if [[ "${DRY_RUN}" == "true" ]]; then
         printf 'DRY RUN: '
         printf '%q ' "${cmd[@]}"
